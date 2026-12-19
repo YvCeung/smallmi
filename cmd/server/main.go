@@ -10,14 +10,33 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+
+	"github.com/common-nighthawk/go-figure"
 )
 
 const shutdownTimeout = 5 * time.Second
 
 func main() {
+	printBanner()
+
 	if err := run(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+func printBanner() {
+	fmt.Print(`
+       \ /
+     .-o-o-.
+  __/  </>  \__
+ (__)| === |(__)
+      \===/
+        V
+
+`)
+	figure.NewFigure("SMALLMI", "slant", true).Print()
+	fmt.Println("  研发小蜜 · 你的研发小助手")
+	fmt.Println()
 }
 
 func run() error {
@@ -27,7 +46,7 @@ func run() error {
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("smallmi server is running\n"))
 	})
