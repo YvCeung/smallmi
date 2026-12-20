@@ -14,10 +14,22 @@ go run ./cmd/server
 ```
 
 启动时会打印小蜜蜂字符图案、`SMALLMI` 艺术字和“研发小蜜”名称。
-默认监听 `:8080`，通过 `HTTP_ADDR` 可以修改地址：
+首次运行可以从示例创建本地配置。服务启动时会读取项目根目录的 `.env` 文件，并将配置加载到类型化的 `config.Config` 对象中：
 
 ```bash
-HTTP_ADDR=127.0.0.1:8081 go run ./cmd/server
+cp .env.example .env
+```
+
+默认监听 `:8080`，修改 `.env` 中的 `HTTP_ADDR` 即可调整地址：
+
+```dotenv
+HTTP_ADDR=127.0.0.1:8081
+```
+
+修改配置时，请同时更新 `config.Config` 和 `.env.example`。业务代码只使用 `Config` 对象，不要直接读取环境变量。
+
+```bash
+go run ./cmd/server
 ```
 
 健康检查地址为 `/healthz`。收到 `SIGINT` 或 `SIGTERM` 后，服务最多等待 5 秒，让正在处理的 HTTP 请求完成。

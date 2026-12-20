@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
+	"github.com/YvCeung/smallmi/config"
 	"github.com/common-nighthawk/go-figure"
 )
 
@@ -25,24 +25,15 @@ func main() {
 }
 
 func printBanner() {
-	fmt.Print(`
-       \ /
-     .-o-o-.
-  __/  </>  \__
- (__)| === |(__)
-      \===/
-        V
-
-`)
 	figure.NewFigure("SMALLMI", "slant", true).Print()
 	fmt.Println("  研发小蜜 · 你的研发小助手")
 	fmt.Println()
 }
 
 func run() error {
-	address := os.Getenv("HTTP_ADDR")
-	if address == "" {
-		address = ":8080"
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("load configuration: %w", err)
 	}
 
 	mux := http.NewServeMux()
@@ -52,7 +43,7 @@ func run() error {
 	})
 
 	server := &http.Server{
-		Addr:              address,
+		Addr:              cfg.HTTPAddr,
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
@@ -79,11 +70,10 @@ func run() error {
 		shutdownErr <- server.Shutdown(shutdownCtx)
 	}()
 
-	log.Printf("HTTP server listening on %s", address)
+	log.Printf("HTTP server listening on %s", cfg.HTTPAddr)
 	serveErr := server.ListenAndServe()
 
-	// Also trigger shutdown when ListenAndServe exits because of a startup
-	// error, so the shutdown goroutine can always finish before main returns.
+	// ListenAndServe 异常退出时也触发关闭，确保关闭流程完成。
 	stop()
 	shutdownErrValue := <-shutdownErr
 
