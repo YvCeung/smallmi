@@ -50,7 +50,7 @@ func run() error {
 	defer pool.Close()
 
 	mux := http.NewServeMux()
-	mux.Handle("/api/", api.New(db, cfg.JWT))
+	mux.Handle("/api/", api.New(db, cfg))
 	mux.Handle("/", smallmi.Web())
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -71,7 +71,7 @@ func run() error {
 		syscall.SIGTERM,
 	)
 	defer stop()
-	go database.CleanSessions(ctx, db)
+	go database.Maintain(ctx, db)
 
 	shutdownErr := make(chan error, 1)
 	go func() {

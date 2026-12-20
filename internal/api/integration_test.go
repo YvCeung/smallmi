@@ -37,7 +37,7 @@ func TestWorkspaceSelector(t *testing.T) {
 }
 
 func TestCrossOriginWrites(t *testing.T) {
-	h := New(nil, config.JWTConfig{})
+	h := New(nil, &config.Config{})
 	for _, path := range []string{"login", "refresh", "logout"} {
 		req := httptest.NewRequest("POST", "https://example.org/api/v1/auth/"+path, strings.NewReader("{}"))
 		req.Header.Set("Origin", "https://other.example.org")
@@ -63,7 +63,7 @@ func TestPostgresFlow(t *testing.T) {
 	defer pool.Close()
 	tx := db.Begin()
 	defer tx.Rollback()
-	h := New(tx, config.JWTConfig{Secret: strings.Repeat("t", 32), Issuer: "test", Audience: "api", AccessTTL: time.Minute, RefreshTTL: time.Hour})
+	h := New(tx, &config.Config{JWT: config.JWTConfig{Secret: strings.Repeat("t", 32), Issuer: "test", Audience: "api", AccessTTL: time.Minute, RefreshTTL: time.Hour}})
 	call := func(path, body, token, space string, cookie *http.Cookie, want int) *http.Response {
 		t.Helper()
 		method := "GET"
@@ -134,6 +134,71 @@ func TestPostgresFlow(t *testing.T) {
 	call("workspace/member/remove", target, owner, a, nil, 200)
 	call("workspace/member/list", "", other, a, nil, 403)
 	call("workspace/member/invite", `{"username":"`+name+`","role":"member"}`, owner, a, nil, 200)
+	{
+		asset := func(path, body string) string { return field(call(path, body, owner, a, nil, 200), "id") }
+		tool := asset("tool/create", `{"name":"大写","operation":"uppercase"}`)
+		skill := asset("skill/create", `{"name":"前缀","content":"结果 {{input}}"}`)
+		call("skill/detail?id="+skill, "", owner, b, nil, 404)
+		call("agent/create", `{"name":"跨空间","toolIds":["`+tool+`"]}`, owner, b, nil, 404)
+		create := `{"name":"格式化","skillIds":["` + skill + `"],"toolIds":["` + tool + `"]}`
+		call("agent/create", create, other, a, nil, 403)
+		agent := asset("agent/create", create)
+		runBody := `{"id":"` + agent + `","input":"hello"}`
+		action := `{"id":"` + agent + `"}`
+		call("agent/execute", runBody, other, a, nil, 409)
+		call("agent/publish", action, owner, a, nil, 200)
+		call("agent/execute", runBody, owner, b, nil, 404)
+		call("agent/execute", `{"id":"`+agent+`","mode":"model","input":"hello"}`, other, a, nil, 409)
+		result := call("agent/execute", runBody, other, a, nil, 200)
+		if got := field(result, "output"); got != "结果 HELLO" {
+			t.Fatalf("wrong output %q", got)
+		}
+		call("audit/list", "", other, a, nil, 403)
+		var events []auditEvent
+		if err := json.NewDecoder(call("audit/list", "", owner, a, nil, 200).Body).Decode(&events); err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, ev := range events {
+			if ev.WorkspaceID != a {
+				t.Fatal("cross-space audit")
+			}
+			if ev.UserID == uid && ev.Status == "succeeded" && ev.Action == "agent:execute" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatal("missing run audit")
+		}
+		var history []run
+		if err := json.NewDecoder(call("run/list", "", other, a, nil, 200).Body).Decode(&history); err != nil || len(history) != 1 || history[0].Output != "" {
+			t.Fatal("wrong history")
+		}
+		stale := run{ID: uuid.NewString(), AgentID: agent, AgentName: "超时任务", UserID: uid, WorkspaceID: a, Mode: "local", Status: "running", CreatedAt: time.Now().Add(-2 * time.Minute)}
+		if err := tx.Table("agent_runs").Create(&stale).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := database.ExpireRuns(tx); err != nil {
+			t.Fatal(err)
+		}
+		var failures int64
+		err := tx.Table("agent_runs r").Joins("JOIN audit_logs l ON l.target_id=r.id AND l.workspace_id=r.workspace_id").
+			Where("r.id=? AND r.status='failed' AND l.status='failed'", stale.ID).Count(&failures).Error
+		if err != nil || failures != 1 {
+			t.Fatal("missing timeout audit", err)
+		}
+		call("skill/delete", `{"id":"`+skill+`"}`, owner, a, nil, 409)
+		call("skill/update", `{"id":"`+skill+`","name":"前缀","content":"新内容"}`, owner, a, nil, 200)
+		call("agent/execute", runBody, other, a, nil, 409)
+		call("agent/update", `{"id":"`+agent+`","name":"改名","skillIds":["`+uuid.NewString()+`"]}`, owner, a, nil, 404)
+		if field(call("agent/detail?id="+agent, "", owner, a, nil, 200), "name") != "格式化" {
+			t.Fatal("failed update was committed")
+		}
+		call("agent/clone", action, owner, a, nil, 200)
+		call("agent/update", `{"id":"`+agent+`","name":"模型","mode":"model"}`, owner, a, nil, 200)
+		call("agent/publish", action, owner, a, nil, 409)
+		call("agent/delete", action, owner, a, nil, 200)
+	}
 	call("workspace/transfer", target, owner, a, nil, 200)
 	call("workspace/delete", `{"id":"`+a+`"}`, owner, a, nil, 403)
 	call("workspace/delete", `{"id":"`+a+`"}`, other, a, nil, 200)

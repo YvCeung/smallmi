@@ -63,3 +63,17 @@ func TestLoadFileRejectsInvalidEntry(t *testing.T) {
 		t.Fatal("LoadFile succeeded, want an invalid-entry error")
 	}
 }
+
+func TestWorkspaceModels(t *testing.T) {
+	const workspace = "5ca4aabd-6e67-4ec2-b443-118624419b17"
+	sample := `{"` + workspace + `":{"name":"test","endpoint":"https://inference.example.org/v1/chat/completions","apiKey":"test-only"}}`
+	models, err := modelsForSpaces(sample)
+	if err != nil || models[workspace].Name != "test" {
+		t.Fatal("model not loaded", err)
+	}
+	for _, v := range []string{strings.Replace(sample, workspace, "wrong", 1), strings.Replace(sample, "https:", "http:", 1), sample + sample} {
+		if _, err := modelsForSpaces(v); err == nil || strings.Contains(err.Error(), "test-only") {
+			t.Fatal("expected safe validation error")
+		}
+	}
+}

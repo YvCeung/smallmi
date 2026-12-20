@@ -21,7 +21,7 @@ func Web() http.Handler {
 		switch name {
 		case "":
 			name = "web/index.html"
-		case "web/style.css", "web/app.js", "web/client.js", "assets/brand/logo.png":
+		case "web/style.css", "web/app.js", "web/client.js", "web/studio.js", "assets/brand/logo.png":
 		default:
 			http.NotFound(w, r)
 			return

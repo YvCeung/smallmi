@@ -2,7 +2,7 @@
 
 <img src="assets/brand/logo.png" alt="研发小蜜 Logo：带代码符号的小蜜蜂" width="280">
 
-Smallmi 是一个多工作空间的 Agent 执行平台。当前版本提供账号登录、工作空间和成员管理。Go 服务内嵌 Web 控制台，无需单独安装 Node.js。
+Smallmi 是一个多工作空间的 Agent 执行平台。登录后可以创建空间、管理成员、组合工具和 Skill、发布并运行 Agent。Go 服务内嵌 Web 控制台，无需单独安装 Node.js。
 
 ## 运行
 
@@ -17,7 +17,7 @@ chmod 600 .env
 
 模板默认连接 `127.0.0.1:5432` 上的 `dev_db`，用户名为 `postgres`。使用已有容器时，在 `.env` 中填写实际的 `DB_PASSWORD`，密码中的 `@` 直接保留。已有 `JWT_SECRET` 可继续使用，首次配置时用 `openssl rand -hex 32` 生成。直接运行 `go run ./cmd/server` 即可，避免另起容器占用同一端口。
 
-如果尚无 PostgreSQL 实例，可以用 Compose 新建独立的本地数据库。先为 `DB_PASSWORD` 单独生成随机值，再运行以下命令。两种方式都会在服务启动时按 [schema.sql](internal/database/schema.sql) 创建所需的表和索引。
+如果尚无 PostgreSQL 实例，可以用 Compose 新建独立的本地数据库。先为 `DB_PASSWORD` 单独生成随机值，再运行以下命令。服务启动时按 [schema.sql](internal/database/schema.sql) 和 [agents.sql](internal/database/agents.sql) 创建所需的表和索引。
 
 ```bash
 docker compose up -d --wait postgres
@@ -30,14 +30,35 @@ go run ./cmd/server
 
 ## 认证和工作空间
 
-- 路由按操作命名，见 [router.go](internal/api/router.go)。GET 使用 Query，POST 使用 JSON。登录、注册接收 `username` 和 `password`，刷新和退出发送空对象 `{}`。
+- 路由按操作命名，见 [router.go](internal/api/router.go) 和 [catalog.go](internal/api/catalog.go)。GET 使用 Query，POST 使用 JSON。登录、注册接收 `username` 和 `password`，刷新和退出发送空对象 `{}`。
 - 浏览器在内存中保存 15 分钟的访问令牌，并通过 `Authorization: Bearer <token>` 发送。刷新令牌使用 HttpOnly、SameSite=Strict Cookie，登录会话最长 7 天。仅本机回环地址允许 HTTP Cookie，部署时使用同源 HTTPS。
 - 每次登录生成独立会话。PostgreSQL 保存刷新令牌摘要，刷新时轮换，重复使用旧令牌会撤销对应会话。每小时清理过期会话及其旧摘要。退出当前设备不影响其他设备。
 - 工作空间列表和创建接口只需要登录。空间内请求使用 `X-Workspace-ID`，兼容 `workspace_id` 查询参数。缺失或冲突返回 400，非成员或权限不足返回 403，查询其他空间的成员记录返回 404。
-- 创建者成为 owner，可转让或删除空间。admin 可编辑空间、管理 editor、member 和 viewer。后三种角色目前都可查看空间和成员。平台管理员由数据库中的 `users.is_platform_admin` 标识，能管理全部空间。
+- 创建者成为 owner，可转让或删除空间。admin 可编辑空间、管理 editor、member 和 viewer。平台管理员由数据库中的 `users.is_platform_admin` 标识，能管理全部空间。切换空间后，即使用户同时属于两个空间，也不能读取或绑定另一个空间的资源。
 - 本地开发可以使用示例中的 `DB_SSLMODE=disable`。连接远程数据库时应配置 TLS。开放到公网前请确认自助注册策略并为认证接口配置限流。
 
 新增配置项时同步维护 `config.Config` 和 `.env.example`，不要把真实密钥写入模板或提交到 Git。
+
+## 运行第一个 Agent
+
+1. 在「Tools」新建工具，操作选择「按行去重」。
+2. 在「Skills」新建模板，填写 `变更清单 {{input}}`。模板最多使用一次 `{{input}}`，省略时输入会追加到下一行。Skill 支持导入和导出 JSON 文件。
+3. 在「Agents」新建 Agent，保留「本地处理」，选择刚才的工具和 Skill。保存草稿后点击「发布」。
+4. 点击「运行」，输入两行相同的文字。结果会保留一行并加上「变更清单」前缀。可在「运行记录」查看状态。
+
+所有成员都可查看空间内的资源。member 及以上角色可运行已发布的 Agent。editor、admin 和 owner 可编辑资源、导入导出 Skill、复制及发布 Agent。修改 Agent 或它引用的资源后，需要重新发布。删除工具和 Skill 前要先解除绑定。
+
+每次执行使用独立的运行 ID，按绑定顺序先执行工具，再套用 Skill，最后渲染本地输出模板或调用模型。运行授权仅在当前空间和 Agent 内有效，最长 30 秒。运行记录和审计日志只保留元数据，输入和输出不会写入这两张表。普通成员只能查看自己的运行记录，owner、admin 和平台管理员可以查看空间全部运行记录和审计日志。两个列表各返回最近 200 条。
+
+## 可选模型
+
+默认 `WORKSPACE_MODELS={}`，本地处理不调用模型。如需调用兼容 Chat Completions 的接口，在本机 `.env` 为对应工作空间填写一条配置并重启。将示例 UUID 换成工作空间列表中的 ID，填写完整接口地址、模型名和服务端密钥。仅回环地址支持 HTTP。
+
+```dotenv
+WORKSPACE_MODELS='{"22222222-2222-4222-8222-222222222222":{"endpoint":"https://model.example.com/v1/chat/completions","name":"your-model","apiKey":""}}'
+```
+
+模型模式会将 Agent 指令和处理后的输入发送给配置的服务。控制台只读取模型名称。调用 `POST /api/v1/agent/execute` 时传入 `id`、`input` 和 `mode`。本地模式为 `local`，模型模式须明确传入 `model`。如果执行方式已变更，接口返回 409，请先重新获取详情。
 
 ## 测试
 

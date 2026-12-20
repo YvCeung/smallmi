@@ -1,6 +1,8 @@
 package api
 
 import (
+	"errors"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -39,6 +41,10 @@ func (s *server) scope(action string, fn workspaceHandler) endpoint {
 			return nil, err
 		}
 		p := current(r)
+		p.WorkspaceID = id
+		event := auditEvent{WorkspaceID: id, UserID: p.User.ID, Action: action, TargetID: id}
+		p.event = &event
+		member := false
 		var result any
 		execute := func(db *gorm.DB) error {
 			// 空间写操作串行校验角色，避免转让和降权时使用旧权限。
@@ -56,12 +62,20 @@ func (s *server) scope(action string, fn workspaceHandler) endpoint {
 			if q.Error != nil {
 				return q.Error
 			}
-			if q.RowsAffected == 0 || (!p.User.IsPlatformAdmin && !space.Role.Allows(action)) {
+			member = q.RowsAffected != 0
+			if !member || (!p.User.IsPlatformAdmin && !space.Role.Allows(action)) {
 				return forbidden
 			}
-			p.WorkspaceID, p.Role = id, space.Role
+			p.Role = space.Role
 			var err error
 			result, err = fn(db, withPrincipal(r, p))
+			if err == nil && r.Method == http.MethodPost {
+				status := "succeeded"
+				if _, ok := result.(*pendingRun); ok {
+					status = "running"
+				}
+				return event.save(db, status)
+			}
 			return err
 		}
 		db := s.db.WithContext(r.Context())
@@ -69,6 +83,19 @@ func (s *server) scope(action string, fn workspaceHandler) endpoint {
 			err = db.Transaction(execute)
 		} else {
 			err = execute(db)
+		}
+		if err != nil && member && r.Method == http.MethodPost {
+			status := "failed"
+			if errors.Is(err, forbidden) {
+				status = "denied"
+			}
+			if auditErr := event.save(db, status); auditErr != nil {
+				log.Printf("写入失败审计异常 (%T)", auditErr)
+			}
+		}
+		// 在提交授权快照后运行，避免模型调用期间持有数据库锁。
+		if pending, ok := result.(*pendingRun); ok && err == nil {
+			return pending.finish(r.Context(), s.db, event)
 		}
 		return result, err
 	}
@@ -115,7 +142,10 @@ func (s *server) create(_ http.ResponseWriter, r *http.Request) (any, error) {
 		if err := tx.Table("workspaces").Create(&ws).Error; err != nil {
 			return err
 		}
-		return tx.Exec("INSERT INTO workspace_members(workspace_id,user_id,role) VALUES(?,?,'owner')", ws.ID, ws.CreatedBy).Error
+		if err := tx.Exec("INSERT INTO workspace_members(workspace_id,user_id,role) VALUES(?,?,'owner')", ws.ID, ws.CreatedBy).Error; err != nil {
+			return err
+		}
+		return (auditEvent{WorkspaceID: ws.ID, UserID: ws.CreatedBy, TargetID: ws.ID, Action: "workspace:create"}).save(tx, "succeeded")
 	})
 	return ws, err
 }

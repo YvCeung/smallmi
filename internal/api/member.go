@@ -45,8 +45,9 @@ func invite(db *gorm.DB, r *http.Request) (any, error) {
 	if !p.canManage(in.Role) {
 		return nil, forbidden
 	}
-	result := db.Exec(`INSERT INTO workspace_members(workspace_id,user_id,role)
-        SELECT ?,id,? FROM users WHERE username=? AND active`, p.WorkspaceID, in.Role, strings.ToLower(strings.TrimSpace(in.Username)))
+	var added member
+	result := db.Raw(`INSERT INTO workspace_members(workspace_id,user_id,role)
+        SELECT ?,id,? FROM users WHERE username=? AND active RETURNING user_id`, p.WorkspaceID, in.Role, strings.ToLower(strings.TrimSpace(in.Username))).Scan(&added)
 	if errors.Is(result.Error, gorm.ErrDuplicatedKey) {
 		return nil, failure{409, "该用户已在当前空间"}
 	}
@@ -56,6 +57,7 @@ func invite(db *gorm.DB, r *http.Request) (any, error) {
 	if result.RowsAffected == 0 {
 		return nil, failure{404, "未找到可加入的用户"}
 	}
+	p.event.TargetID = added.UserID
 	return nil, nil
 }
 
@@ -64,6 +66,7 @@ func memberRole(db *gorm.DB, p principal, userID string) (rbac.Role, error) {
 		return "", invalid
 	}
 	var row member
+	p.event.TargetID = userID
 	err := db.Table("workspace_members").Select("role").Where("workspace_id=? AND user_id=?", p.WorkspaceID, userID).Take(&row).Error
 	return row.Role, err
 }

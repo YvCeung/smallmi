@@ -20,14 +20,15 @@ import (
 type server struct {
 	db            *gorm.DB
 	jwt           config.JWTConfig
+	models        map[string]config.Model
 	hashes        chan struct{}
 	dummyPassword string
 }
 
 type endpoint func(http.ResponseWriter, *http.Request) (any, error)
 
-func New(db *gorm.DB, cfg config.JWTConfig) http.Handler {
-	s := &server{db: db, jwt: cfg, hashes: make(chan struct{}, 4), dummyPassword: auth.HashPassword(uuid.NewString())}
+func New(db *gorm.DB, cfg *config.Config) http.Handler {
+	s := &server{db: db, jwt: cfg.JWT, models: cfg.Models, hashes: make(chan struct{}, 4), dummyPassword: auth.HashPassword(uuid.NewString())}
 	mux := http.NewServeMux()
 	register := func(route string, fn endpoint) { mux.HandleFunc(route, fn.serve) }
 	register("POST /api/v1/auth/register", s.register)
@@ -47,9 +48,11 @@ func New(db *gorm.DB, cfg config.JWTConfig) http.Handler {
 	scoped("POST /api/v1/workspace/delete", "workspace:delete", deleteWorkspace)
 	scoped("POST /api/v1/workspace/transfer", "workspace:transfer", transfer)
 	scoped("GET /api/v1/workspace/member/list", "member:list", members)
-	scoped("POST /api/v1/workspace/member/invite", "member:manage", invite)
-	scoped("POST /api/v1/workspace/member/update-role", "member:manage", changeRole)
-	scoped("POST /api/v1/workspace/member/remove", "member:manage", remove)
+	scoped("POST /api/v1/workspace/member/invite", "member:invite", invite)
+	scoped("POST /api/v1/workspace/member/update-role", "member:update-role", changeRole)
+	scoped("POST /api/v1/workspace/member/remove", "member:remove", remove)
+	scoped("GET /api/v1/audit/list", "audit:list", audits)
+	s.registerCatalog(scoped)
 	return http.NewCrossOriginProtection().Handler(mux)
 }
 
@@ -127,6 +130,7 @@ type principal struct {
 	LoginSessionID string
 	WorkspaceID    string
 	Role           rbac.Role
+	event          *auditEvent
 }
 type principalKey struct{}
 

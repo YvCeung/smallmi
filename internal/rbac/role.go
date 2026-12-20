@@ -27,9 +27,15 @@ func (r Role) CanManage(target Role) bool {
 
 func (r Role) Allows(action string) bool {
 	switch action {
-	case "workspace:read", "member:list":
+	case "workspace:read", "member:list", "agent:read", "tool:read", "skill:read":
 		return r.Valid()
-	case "workspace:update", "member:manage":
+	case "agent:execute", "run:list":
+		return r.Valid() && r != Viewer
+	case "agent:create", "agent:update", "agent:delete", "agent:clone", "agent:publish",
+		"skill:create", "skill:update", "skill:delete", "skill:import", "skill:export",
+		"tool:create", "tool:update", "tool:delete":
+		return r == Owner || r == Admin || r == Editor
+	case "workspace:update", "member:manage", "member:invite", "member:update-role", "member:remove", "audit:list":
 		return r == Owner || r == Admin
 	case "workspace:delete", "workspace:transfer":
 		return r == Owner

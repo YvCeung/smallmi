@@ -1,4 +1,5 @@
 import { api, login, logout, refresh } from './client.js'
+import { studio } from './studio.js'
 
 const $ = selector => document.querySelector(selector)
 const auth = $('#auth')
@@ -6,7 +7,7 @@ const modal = $('dialog')
 const form = $('#dialog')
 const pageSize = 10
 let user, spaces = [], active, rows = [], loading, timer
-let memberPage = false, registration = false, page = 1
+let view = 'spaces', registration = false, page = 1
 const channel = new BroadcastChannel('smallmi-account')
 channel.onmessage = () => location.reload()
 
@@ -17,6 +18,10 @@ const key = () => 'smallmi.workspace.' + user.id
 const escape = s => String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const date = value => new Date(value).toLocaleString('zh-CN', { hour12: false })
 const icon = name => '<svg aria-hidden="true"><use href="#' + name + '"/></svg>'
+const panels = studio({ $, escape, action, date, promptForm, confirmChange,
+  space: () => active, canEdit: () => canManage(active) || active?.role === 'editor',
+  canRun: () => user.isPlatformAdmin || active?.role !== 'viewer'
+})
 
 function notify(message) {
   clearTimeout(timer)
@@ -28,7 +33,7 @@ function signIn(message = '') {
   loading?.abort()
   modal.close()
   user = active = null
-  memberPage = false
+  view = 'spaces'
   rows = spaces = []
   $('#data').replaceChildren()
   $('#console').hidden = true
@@ -74,7 +79,10 @@ async function start() {
   $('#console').hidden = false
 }
 async function loadSpaces(preferred = localStorage.getItem(key())) {
-  const list = await api('workspace/list')
+  loading?.abort()
+  const controller = loading = new AbortController()
+  const list = await api('workspace/list', undefined, undefined, controller.signal)
+  if (controller.signal.aborted) return
   spaces = list
   const picker = $('#switch')
   picker.replaceChildren(...list.map(item => new Option(item.name, item.id)))
@@ -89,37 +97,43 @@ async function choose(id) {
     $('#switch').value = active.id
   } else {
     localStorage.removeItem(key())
-    memberPage = false
+    view = 'spaces'
   }
-  $('#members').disabled = !active
-  await display(memberPage)
+  for (const button of document.querySelectorAll('nav button')) button.disabled = button.id !== 'spaces' && !active
+  $('#audit').hidden = !active || !canManage(active)
+  $('#run').hidden = $('#history-label').hidden = !active || (!user.isPlatformAdmin && active.role === 'viewer')
+  if ($('#'+view).hidden) view = 'spaces'
+  await display(view)
 }
-async function display(showMembers) {
+async function display(next) {
   loading?.abort()
   const controller = loading = new AbortController()
-  memberPage = showMembers
+  view = next
+  const panel = panels[next]
+  const showMembers = view === 'members'
   $('#console').classList.remove('open')
-  $('#spaces').classList.toggle('selected', !showMembers)
-  $('#members').classList.toggle('selected', showMembers)
-  const title = showMembers ? '空间成员' : '工作空间'
+  for (const button of document.querySelectorAll('nav button')) button.classList.toggle('selected',button.id===view)
+  const title = $('#'+view).title
   $('.crumb b').textContent = $('.toolbar h1').textContent = title
   $('#new span').textContent = showMembers ? '添加成员' : '新建'
-  $('#new').hidden = showMembers && !canManage(active)
-  $('#search').placeholder = showMembers ? '搜索用户名' : '搜索工作空间'
+  $('#new').hidden = panel ? !panel.create?.() : showMembers && !canManage(active)
+  $('#import').hidden = view !== 'skill' || $('#new').hidden
+  $('#search').placeholder = '搜索' + title
   $('#search').value = ''
   page = 1
   rows = []
   $('footer').hidden = true
   $('#data').textContent = '加载中…'
   try {
-    const data = showMembers ? await api('workspace/member/list', undefined, active.id, controller.signal) : spaces
+    const path = showMembers ? 'workspace/member/list' : next+'/list'
+    const data = next === 'spaces' ? spaces : await api(path, undefined, active.id, controller.signal)
     if (controller.signal.aborted) return
     rows = data
     draw()
   } catch (err) {
     if (controller.signal.aborted) return
-    $('#data').textContent = '无法加载成员，请刷新重试'
-    if (err.status === 403) { memberPage = false; await loadSpaces() }
+    $('#data').textContent = '无法加载，请刷新重试'
+    if (err.status === 403) { view = 'spaces'; await loadSpaces() }
     handle(err)
   }
 }
@@ -147,40 +161,54 @@ function memberCells(row) {
 }
 function draw() {
   const query = $('#search').value.trim().toLowerCase()
-  const filtered = rows.filter(row => [row.name,row.description,row.username,row.id,row.userId].some(v => v?.toLowerCase().includes(query)))
-  const titles = memberPage ? ['用户名','角色','用户 ID','加入时间','操作'] : ['名称','描述','ID','创建时间','操作']
+  const filtered = rows.filter(row => [row.name,row.description,row.username,row.id,row.userId,row.agentName,row.targetId,row.action,row.operation].some(v => v?.toLowerCase().includes(query)))
+  const panel = panels[view]
+  const titles = panel?.titles || (view === 'members' ? ['用户名','角色','用户 ID','加入时间','操作'] : ['名称','描述','ID','创建时间','操作'])
   const items = filtered.slice((page-1)*pageSize, page*pageSize)
   $('footer').hidden = !items.length
   $('#count').textContent = '共 '+filtered.length+' 条'
   $('#page').textContent = page
   $('#prev').disabled = page === 1
   $('#next').disabled = page*pageSize >= filtered.length
-  const cells = items.map(row => '<tr>'+ (memberPage ? memberCells(row) : spaceCells(row))
+  const cells = items.map(row => '<tr>'+ (panel ? panel.cells(row) : view==='members' ? memberCells(row) : spaceCells(row))
     .map((cell,i)=>'<td data-label="'+titles[i]+'">'+cell+'</td>').join('')+'</tr>').join('')
-  const empty = query ? '没有匹配的结果' : '暂无工作空间，点击「新建」创建第一个空间'
+  const empty = query ? '没有匹配的结果' : panel?.empty || '暂无工作空间，点击「新建」创建第一个空间'
   $('#data').innerHTML = '<table><thead><tr>'+titles.map(t=>'<th>'+t+'</th>').join('')+
     '</tr></thead><tbody>'+cells+'</tbody></table>'+(items.length ? '' : '<div class="empty">'+icon('space')+empty+'</div>')
 }
 
 function promptForm(title,fields,button,save,danger = false) {
+  $('#toast').hidden = true
   $('#dialog h2').textContent = title
   $('#fields').innerHTML = fields
   const submit = $('#dialog [type=submit]')
+  submit.hidden = !save
+  $('#cancel').textContent = save ? '取消' : '关闭'
   submit.textContent = button
   submit.classList.toggle('danger',danger)
   $('#dialog .error').textContent = ''
   form.onsubmit = async e => {
     e.preventDefault()
+    if (!save) return modal.close()
     submit.disabled = true
+    $('#dialog .error').textContent = ''
+    $('#close').disabled = $('#cancel').disabled = true
     try {
       const preferred = await save(Object.fromEntries(new FormData(form)))
+      if (typeof preferred === 'function') { preferred(); return }
       modal.close()
       await loadSpaces(preferred)
       notify('操作成功')
     } catch(err) { handle(err) }
-    finally { submit.disabled = false }
+    finally { submit.disabled = $('#close').disabled = $('#cancel').disabled = false }
   }
-  modal.showModal()
+  if (!modal.open) modal.showModal()
+}
+modal.oncancel = e => { if ($('#dialog [type=submit]').disabled) e.preventDefault() }
+modal.onclose = () => {
+  if (modal.open) return
+  $('#fields').replaceChildren()
+  form.onsubmit = null
 }
 function edit(ws) {
   promptForm(ws ? '编辑工作空间' : '新建工作空间',
@@ -220,7 +248,8 @@ $('#data').onclick = async e => {
   try {
     switch(action) {
       case 'copy': await navigator.clipboard.writeText(id); notify('已复制 ID'); break
-      case 'members': memberPage = true; await choose(id); break
+      case 'members': view = 'members'; await choose(id); break
+      default: await panels[view]?.act(action,row,loading.signal); break
       case 'edit': edit(row); break
       case 'role': editRole(row); break
       case 'delete': confirmChange('删除空间','将永久删除「'+row.name+'」及其成员关系，此操作无法撤销。','delete',{id},id); break
@@ -229,14 +258,21 @@ $('#data').onclick = async e => {
     }
   } catch(err){handle(err)}
 }
-$('#new').onclick = () => memberPage ? editRole() : edit()
+$('#new').onclick = async () => {
+  try {
+    if (panels[view]) await panels[view].act('new',null,loading.signal)
+    else if (view === 'members') editRole()
+    else edit()
+  } catch(err) { handle(err) }
+}
+$('#import').onclick = () => panels.skill.act('import')
 $('#switch').onchange = e => choose(e.target.value).catch(handle)
 $('#search').oninput = () => {page = 1; draw()}
 $('#prev').onclick = () => { page--; draw() }
 $('#next').onclick = () => { page++; draw() }
 $('#close').onclick = $('#cancel').onclick = () => modal.close()
-$('#spaces').onclick = () => { memberPage = false; loadSpaces().catch(handle) }
-$('#members').onclick = () => display(true).catch(handle)
+$('#spaces').onclick = () => { display('spaces'); loadSpaces().catch(handle) }
+for (const id of ['members', ...Object.keys(panels)]) $('#'+id).onclick = () => display(id).catch(handle)
 $('#toggle').onclick = () => $('#console').classList.toggle(matchMedia('(max-width:760px)').matches ? 'open':'collapsed')
 $('#mask').onclick = () => $('#console').classList.remove('open')
 $('#account').onclick = () => { $('#dropdown').hidden = !$('#dropdown').hidden }

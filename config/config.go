@@ -3,6 +3,7 @@ package config
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -11,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 const defaultFile = ".env"
@@ -20,6 +23,40 @@ type Config struct {
 	HTTPAddr    string
 	DatabaseURL string
 	JWT         JWTConfig
+	Models      map[string]Model
+}
+
+type Model struct {
+	Endpoint string `json:"endpoint"`
+	Name     string `json:"name"`
+	APIKey   string `json:"apiKey"`
+}
+
+func modelsForSpaces(value string) (map[string]Model, error) {
+	if value == "" {
+		return nil, nil
+	}
+	var models map[string]Model
+	decoder := json.NewDecoder(strings.NewReader(value))
+	decoder.DisallowUnknownFields()
+	if !json.Valid([]byte(value)) || decoder.Decode(&models) != nil || models == nil {
+		return nil, errors.New("invalid WORKSPACE_MODELS")
+	}
+	for id, m := range models {
+		key, err := uuid.Parse(id)
+		if err != nil || key.String() != id || key == uuid.Nil || strings.TrimSpace(m.Name) == "" {
+			return nil, errors.New("invalid workspace or model name in WORKSPACE_MODELS")
+		}
+		u, err := url.Parse(m.Endpoint)
+		if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			return nil, errors.New("invalid model endpoint")
+		}
+		local := u.Hostname() == "localhost" || net.ParseIP(u.Hostname()).IsLoopback()
+		if u.Scheme != "https" && !(local && u.Scheme == "http") {
+			return nil, errors.New("model endpoint requires HTTPS outside loopback")
+		}
+	}
+	return models, nil
 }
 
 type JWTConfig struct {
@@ -75,7 +112,12 @@ func LoadFile(path string) (*Config, error) {
 		dbURL.RawQuery = q.Encode()
 		dbURL.Host = net.JoinHostPort("localhost", values["DB_PORT"])
 	}
+	models, err := modelsForSpaces(values["WORKSPACE_MODELS"])
+	if err != nil {
+		return nil, err
+	}
 	return &Config{
+		Models:      models,
 		HTTPAddr:    strings.TrimSpace(values["HTTP_ADDR"]),
 		DatabaseURL: dbURL.String(),
 		JWT: JWTConfig{
