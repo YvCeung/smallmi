@@ -10,7 +10,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/YvCeung/smallmi"
 	"github.com/YvCeung/smallmi/config"
+	"github.com/YvCeung/smallmi/internal/api"
+	"github.com/YvCeung/smallmi/internal/database"
 	"github.com/common-nighthawk/go-figure"
 )
 
@@ -36,7 +39,19 @@ func run() error {
 		return fmt.Errorf("load configuration: %w", err)
 	}
 
+	db, err := database.Open(cfg.DatabaseURL)
+	if err != nil {
+		return fmt.Errorf("连接或初始化 PostgreSQL 失败，请检查数据库和配置 (%T)", err)
+	}
+	pool, err := db.DB()
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
 	mux := http.NewServeMux()
+	mux.Handle("/api/", api.New(db, cfg.JWT))
+	mux.Handle("/", smallmi.Web())
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("smallmi server is running\n"))
@@ -46,6 +61,7 @@ func run() error {
 		Addr:              cfg.HTTPAddr,
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
 
@@ -55,6 +71,7 @@ func run() error {
 		syscall.SIGTERM,
 	)
 	defer stop()
+	go database.CleanSessions(ctx, db)
 
 	shutdownErr := make(chan error, 1)
 	go func() {

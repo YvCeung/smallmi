@@ -5,16 +5,26 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const defaultFile = ".env"
 
 // Config 保存应用配置。
 type Config struct {
-	HTTPAddr string
+	HTTPAddr    string
+	DatabaseURL string
+	JWT         JWTConfig
+}
+
+type JWTConfig struct {
+	Secret, Issuer, Audience string
+	AccessTTL, RefreshTTL    time.Duration
 }
 
 // Load 读取默认的 .env 文件。
@@ -29,12 +39,50 @@ func LoadFile(path string) (*Config, error) {
 		return nil, err
 	}
 
-	httpAddr := strings.TrimSpace(values["HTTP_ADDR"])
-	if httpAddr == "" {
-		return nil, errors.New("HTTP_ADDR is required in .env")
+	for _, key := range []string{
+		"HTTP_ADDR", "DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD", "DB_SSLMODE",
+		"JWT_SECRET", "JWT_ISSUER", "JWT_AUDIENCE", "JWT_ACCESS_TTL", "JWT_REFRESH_TTL",
+	} {
+		if strings.TrimSpace(values[key]) == "" {
+			return nil, fmt.Errorf("%s is required in %s", key, path)
+		}
+	}
+	port, err := strconv.ParseUint(values["DB_PORT"], 10, 16)
+	if err != nil || port == 0 {
+		return nil, errors.New("invalid DB_PORT")
+	}
+	if len(strings.TrimSpace(values["JWT_SECRET"])) < 32 {
+		return nil, errors.New("JWT_SECRET must be at least 32 bytes")
+	}
+	access, err := time.ParseDuration(values["JWT_ACCESS_TTL"])
+	if err != nil || access < time.Second {
+		return nil, errors.New("invalid JWT_ACCESS_TTL")
+	}
+	refresh, err := time.ParseDuration(values["JWT_REFRESH_TTL"])
+	if err != nil || refresh <= access {
+		return nil, errors.New("JWT_REFRESH_TTL must exceed JWT_ACCESS_TTL")
 	}
 
-	return &Config{HTTPAddr: httpAddr}, nil
+	dbURL := url.URL{
+		Scheme: "postgres", Host: net.JoinHostPort(values["DB_HOST"], values["DB_PORT"]),
+		User:     url.UserPassword(values["DB_USER"], values["DB_PASSWORD"]),
+		Path:     "/" + values["DB_NAME"],
+		RawQuery: url.Values{"sslmode": {values["DB_SSLMODE"]}, "connect_timeout": {"5"}}.Encode(),
+	}
+	if strings.HasPrefix(values["DB_HOST"], "/") {
+		q := dbURL.Query()
+		q.Set("host", values["DB_HOST"])
+		dbURL.RawQuery = q.Encode()
+		dbURL.Host = net.JoinHostPort("localhost", values["DB_PORT"])
+	}
+	return &Config{
+		HTTPAddr:    strings.TrimSpace(values["HTTP_ADDR"]),
+		DatabaseURL: dbURL.String(),
+		JWT: JWTConfig{
+			Secret: values["JWT_SECRET"], Issuer: values["JWT_ISSUER"], Audience: values["JWT_AUDIENCE"],
+			AccessTTL: access, RefreshTTL: refresh,
+		},
+	}, nil
 }
 
 func parseFile(path string) (map[string]string, error) {

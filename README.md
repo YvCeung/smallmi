@@ -2,37 +2,51 @@
 
 <img src="assets/brand/logo.png" alt="研发小蜜 Logo：带代码符号的小蜜蜂" width="280">
 
-研发小蜜的 Go HTTP 服务入口，带启动 Banner 和优雅退出。
+Smallmi 是一个多工作空间的 Agent 执行平台。当前版本提供账号登录、工作空间和成员管理。Go 服务内嵌 Web 控制台，无需单独安装 Node.js。
 
 ## 运行
 
-需要 Go 1.26 或更高版本。
+需要 Go 1.26 或更高版本和 PostgreSQL。仓库提供了用于本地开发的 PostgreSQL 17 Compose 配置。
+
+首次运行时从模板创建本地配置。已有 `.env` 时保留原文件，按模板补齐缺失的配置。
 
 ```bash
-go mod tidy
+cp -n .env.example .env
+chmod 600 .env
+```
+
+模板默认连接 `127.0.0.1:5432` 上的 `dev_db`，用户名为 `postgres`。使用已有容器时，在 `.env` 中填写实际的 `DB_PASSWORD`，密码中的 `@` 直接保留。已有 `JWT_SECRET` 可继续使用，首次配置时用 `openssl rand -hex 32` 生成。直接运行 `go run ./cmd/server` 即可，避免另起容器占用同一端口。
+
+如果尚无 PostgreSQL 实例，可以用 Compose 新建独立的本地数据库。先为 `DB_PASSWORD` 单独生成随机值，再运行以下命令。两种方式都会在服务启动时按 [schema.sql](internal/database/schema.sql) 创建所需的表和索引。
+
+```bash
+docker compose up -d --wait postgres
 go run ./cmd/server
 ```
 
-启动时会打印小蜜蜂字符图案、`SMALLMI` 艺术字和“研发小蜜”名称。
-首次运行可以从示例创建本地配置。服务启动时会读取项目根目录的 `.env` 文件，并将配置加载到类型化的 `config.Config` 对象中：
+打开 [本地控制台](http://localhost:8080/)，端口以 `HTTP_ADDR` 为准。注册后自动登录，点击「新建」创建工作空间，再从「空间成员」添加已注册的用户。首次注册不会自动成为平台管理员。
+
+健康检查地址为 `/healthz`。服务收到 `SIGINT` 或 `SIGTERM` 时最多等待 5 秒。修改 `web/` 静态文件后需要重新运行 Go 服务。
+
+## 认证和工作空间
+
+- 路由按操作命名，见 [router.go](internal/api/router.go)。GET 使用 Query，POST 使用 JSON。登录、注册接收 `username` 和 `password`，刷新和退出发送空对象 `{}`。
+- 浏览器在内存中保存 15 分钟的访问令牌，并通过 `Authorization: Bearer <token>` 发送。刷新令牌使用 HttpOnly、SameSite=Strict Cookie，登录会话最长 7 天。仅本机回环地址允许 HTTP Cookie，部署时使用同源 HTTPS。
+- 每次登录生成独立会话。PostgreSQL 保存刷新令牌摘要，刷新时轮换，重复使用旧令牌会撤销对应会话。每小时清理过期会话及其旧摘要。退出当前设备不影响其他设备。
+- 工作空间列表和创建接口只需要登录。空间内请求使用 `X-Workspace-ID`，兼容 `workspace_id` 查询参数。缺失或冲突返回 400，非成员或权限不足返回 403，查询其他空间的成员记录返回 404。
+- 创建者成为 owner，可转让或删除空间。admin 可编辑空间、管理 editor、member 和 viewer。后三种角色目前都可查看空间和成员。平台管理员由数据库中的 `users.is_platform_admin` 标识，能管理全部空间。
+- 本地开发可以使用示例中的 `DB_SSLMODE=disable`。连接远程数据库时应配置 TLS。开放到公网前请确认自助注册策略并为认证接口配置限流。
+
+新增配置项时同步维护 `config.Config` 和 `.env.example`，不要把真实密钥写入模板或提交到 Git。
+
+## 测试
 
 ```bash
-cp .env.example .env
+go test ./...
+go vet ./...
 ```
 
-默认监听 `:8080`，修改 `.env` 中的 `HTTP_ADDR` 即可调整地址：
-
-```dotenv
-HTTP_ADDR=127.0.0.1:8081
-```
-
-修改配置时，请同时更新 `config.Config` 和 `.env.example`。业务代码只使用 `Config` 对象，不要直接读取环境变量。
-
-```bash
-go run ./cmd/server
-```
-
-健康检查地址为 `/healthz`。收到 `SIGINT` 或 `SIGTERM` 后，服务最多等待 5 秒，让正在处理的 HTTP 请求完成。
+为独立测试库设置 `SMALLMI_TEST_DATABASE_URL` 环境变量后，运行 `go test -count=1 ./internal/api` 进行 PostgreSQL 集成测试。测试会初始化表结构，账号和空间操作在测试结束时回滚。未设置该变量时跳过集成测试。
 
 ## Logo
 

@@ -3,15 +3,20 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestLoadFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), ".env")
-	err := os.WriteFile(path, []byte(`
-	# HTTP 服务监听地址
-export HTTP_ADDR = "127.0.0.1:8081" # local development
-`), 0o600)
+	template, err := os.ReadFile("../.env.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := strings.NewReplacer("HTTP_ADDR=:8080", `export HTTP_ADDR = "127.0.0.1:8081" # 本地地址`,
+		"DB_PASSWORD=", "DB_PASSWORD=a@bc", "JWT_SECRET=", "JWT_SECRET="+strings.Repeat("s", 32)).Replace(string(template))
+	err = os.WriteFile(path, []byte(data), 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -22,6 +27,18 @@ export HTTP_ADDR = "127.0.0.1:8081" # local development
 	}
 	if cfg.HTTPAddr != "127.0.0.1:8081" {
 		t.Fatalf("HTTPAddr = %q, want %q", cfg.HTTPAddr, "127.0.0.1:8081")
+	}
+	if cfg.JWT.AccessTTL != 15*time.Minute || cfg.JWT.RefreshTTL != 168*time.Hour || !strings.Contains(cfg.DatabaseURL, "a%40bc") {
+		t.Fatal("invalid defaults")
+	}
+	for _, key := range []string{"JWT_SECRET", "DB_PORT", "JWT_ACCESS_TTL", "JWT_REFRESH_TTL"} {
+		bad := strings.Replace(data, key+"=", key+"=x\nIGNORED=", 1)
+		if err := os.WriteFile(path, []byte(bad), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadFile(path); err == nil || !strings.Contains(err.Error(), key) {
+			t.Errorf("expected %s error, got %v", key, err)
+		}
 	}
 }
 

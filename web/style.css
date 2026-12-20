@@ -1,0 +1,132 @@
+* { box-sizing:border-box }
+:root { color:#172137; --blue:#2359ed; --line:#e6eaf1; --muted:#67748a; --nav:#101c30; font:14px/1.55 "PingFang SC","Microsoft YaHei",system-ui,sans-serif }
+body,h1,h2,p { margin:0 }
+body { background:#f3f5f9 }
+[hidden],.symbols,#mask { display:none!important }
+.sr { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden }
+button,input,select,textarea { font:inherit; color:inherit; border:1px solid var(--line); background:white; border-radius:6px; padding:8px 12px; min-width:0 }
+button,select { cursor:pointer }
+button { display:inline-flex; align-items:center; justify-content:center; gap:6px; white-space:nowrap; font-weight:500 }
+button:hover { background:#f0f4fb }
+button:disabled { cursor:default; opacity:.45 }
+:focus-visible { outline:3px solid #7bacff; outline-offset:2px }
+svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; flex-shrink:0 }
+.primary { background:var(--blue); color:white; border:0; padding:9px 17px }
+.primary:hover { background:#1848cd }
+.icon,.link,#account,#mode { border:none; background:transparent }
+.icon:hover,#account:hover { background:#f4f6fa }
+.danger,.danger:hover { background:#c83440 }
+.brand { height:68px; font-size:23px; font-weight:700; display:flex; align-items:center; gap:12px; letter-spacing:-.6px; white-space:nowrap; overflow:hidden }
+.bee { display:inline-block; width:36px; height:36px; flex:0 0 auto; background:url(/assets/brand/logo.png) center top / 140% auto no-repeat }
+#gate { display:grid; grid-template-columns:46% 1fr; min-height:100dvh; background:white }
+.brand-pane { display:flex; flex-direction:column; justify-content:space-between; padding:3vh 5vw 9vh; background:radial-gradient(ellipse at 46% 50%,#1b3c79,transparent 68%),var(--nav); color:white; overflow:hidden }
+.map { width:126%; margin-left:-13%; height:auto; stroke-width:1.1 }
+.grid { stroke:#91b5fa; opacity:.24 }
+.route { stroke:#739dff; stroke-width:2; stroke-dasharray:6 7 }
+.nodes { fill:#fec42b; stroke:none }
+.core { fill:var(--blue); stroke:#5b8dfb; stroke-width:2 }
+.code { stroke:white; stroke-width:9 }
+.caption { font-size:30px; font-weight:600 }
+.caption span { display:block; font-size:16px; font-weight:400; margin-top:6px; color:#b3c7e4 }
+.auth-pane { display:grid; place-items:center; padding:32px }
+#auth { width:min(100%,360px) }
+#auth .brand { display:none }
+#auth h1 { font-size:28px; margin-bottom:34px }
+label { display:grid; gap:8px; margin-top:18px; font-weight:500 }
+label input,label select,textarea { width:100%; padding:11px 12px; border-color:#d9e0eb; font-weight:400; resize:vertical }
+input::placeholder,textarea::placeholder { color:#8794a9 }
+#auth button { width:100%; padding:12px; font-size:15px }
+#mode { color:var(--blue); margin-top:7px }
+.error { min-height:24px; margin:9px 0; font-size:13px; color:#bf2938 }
+#console { --width:220px; display:flex; min-height:100dvh }
+aside { background:var(--nav); color:white; width:var(--width); flex-shrink:0; padding:0 12px }
+aside .brand { padding:0 13px; height:72px }
+nav small { display:block; color:#90a1b9; padding:22px 16px 10px; font-size:12px }
+nav button { width:100%; border:none; color:#c7d1e4; background:transparent; padding:12px 16px; margin-bottom:5px; justify-content:flex-start; gap:12px }
+nav button:hover { background:#1e2c46 }
+nav .selected,nav .selected:hover { background:var(--blue); color:white }
+main { flex:1; min-width:0 }
+header { height:64px; padding:0 25px; display:flex; align-items:center; gap:18px; background:white; border-bottom:1px solid var(--line); position:relative }
+#toggle { margin-right:auto; padding:8px; margin-left:-8px }
+#switch { max-width:45%; text-overflow:ellipsis; padding:7px 11px; border-color:#d9dfea }
+#account { padding:6px 4px; gap:9px; max-width:30% }
+#account svg { width:14px }
+#name { text-overflow:ellipsis; overflow:hidden }
+#avatar { flex-shrink:0; display:grid; place-items:center; border-radius:50%; background:#e5edff; color:#244fc1; font-weight:600; width:31px; height:31px }
+#dropdown { position:absolute; z-index:2; top:54px; right:24px; padding:6px; border:1px solid var(--line); border-radius:8px; background:white; box-shadow:0 6px 26px #22304a17 }
+#logout { width:124px; border:none }
+.crumb { display:flex; gap:12px; margin:20px 28px; font-size:13px; color:var(--muted) }
+.crumb span { color:#9ba7bb }
+.crumb b { color:#25344e; font-weight:500 }
+.panel { margin:0 24px 24px; padding:24px; background:white; border-radius:10px; border:1px solid #eaeef4 }
+.toolbar,.title,.actions,footer { display:flex; align-items:center; gap:14px }
+.toolbar { margin-bottom:24px }
+h1 { font-size:22px; letter-spacing:-.35px; margin-right:auto }
+h2 { font-size:19px; margin-right:auto }
+.search { display:flex; align-items:center; position:relative }
+.search svg { position:absolute; left:11px; color:#8794a9; width:16px }
+.search input { padding-left:35px; width:205px }
+#data { overflow-x:auto }
+table { width:100%; text-align:left; font-size:13px; border-collapse:collapse }
+th { background:#f6f8fb; color:#46536a; font-weight:600; white-space:nowrap; padding:14px }
+td { border-bottom:1px solid var(--line); padding:18px 14px; overflow-wrap:anywhere; color:#4d5970; min-width:108px }
+td:first-child { min-width:135px; width:19%; color:#152038 }
+td:nth-child(2) { width:26% }
+td:nth-child(4),td:last-child { white-space:nowrap }
+tbody tr:hover { background:#fafdff }
+.identifier { display:flex; align-items:center; gap:7px }
+code { font:12px/1.45 ui-monospace,monospace; color:#53617c; width:fit-content }
+.link { padding:3px; color:var(--blue); font-size:13px }
+.link:hover { background:#edf3ff }
+.link+.link { margin-left:6px }
+.link svg { width:15px; height:15px }
+[data-action=delete],[data-action=remove] { color:#bf3847 }
+em { display:inline-block; font-size:12px; font-style:normal; background:#eaf1ff; color:#2354cc; border-radius:4px; margin-left:7px; padding:1px 6px }
+footer { justify-content:flex-end; padding-top:20px; gap:8px }
+footer button,#page { display:grid; place-items:center; padding:0; width:30px; height:30px; border-radius:5px; font-size:19px }
+#page { font-size:13px; border:1px solid var(--blue); color:var(--blue) }
+#count { margin-right:8px; font-size:13px; color:var(--muted) }
+.empty { text-align:center; padding:68px 12px; color:var(--muted) }
+.empty svg { display:block; width:35px; height:35px; color:#8199c5; margin:0 auto 15px }
+dialog { color:inherit; border:none; border-radius:12px; width:min(450px,94vw); padding:24px; box-shadow:0 12px 52px #0c1a3c26 }
+dialog::backdrop { background:#0a193e65 }
+#fields p { margin-top:22px; overflow-wrap:anywhere }
+.actions { justify-content:flex-end }
+#toast { position:fixed; left:50%; top:28px; transform:translateX(-50%); background:#182744; color:white; padding:10px 18px; border-radius:7px; z-index:8 }
+@media(min-width:761px) {
+  #console.collapsed { --width:76px }
+  .collapsed .brand { font-size:0; padding:0 8px }
+  .collapsed nav span,.collapsed nav small { display:none }
+  .collapsed nav { padding-top:30px }
+}
+@media(max-width:1050px) {
+  #console { --width:176px }
+  .panel { padding:18px; margin:0 14px }
+  th,td { padding:12px 9px }
+  td:nth-child(4) { white-space:normal }
+}
+@media(max-width:760px) {
+  #gate { display:flex; align-items:center; justify-content:center }
+  .brand-pane,#name,#account svg,thead { display:none }
+  .auth-pane { width:100% }
+  #auth .brand { display:flex; margin-bottom:24px }
+  aside { position:fixed; inset:0 auto 0 0; z-index:5; display:none; width:220px }
+  .open aside { display:block }
+  #console.open #mask { display:block!important; position:fixed; inset:0; background:#101c3066; z-index:4; border:0 }
+  header { height:56px; padding:0 16px; gap:9px }
+  #switch { max-width:65% }
+  .crumb { margin:16px 20px }
+  .panel { margin:0 10px 14px; padding:16px }
+  .toolbar { flex-wrap:wrap; margin-bottom:8px }
+  .search { order:3; width:100% }
+  .search input { width:100% }
+  h1 { font-size:20px }
+  table,tbody,tr { display:block }
+  tr { padding:13px 0; border-bottom:1px solid var(--line) }
+  td,td:first-child,td:nth-child(2) { display:flex; align-items:flex-start; width:100%; padding:5px 0; border:0; min-width:0 }
+  td::before { content:attr(data-label); flex:0 0 70px; color:var(--muted) }
+  td:last-child::before { margin-top:3px }
+  .identifier { min-width:0 }
+  .link { flex-shrink:0 }
+  em { flex-shrink:0 }
+}
