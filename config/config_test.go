@@ -31,7 +31,18 @@ func TestLoadFile(t *testing.T) {
 	if cfg.JWT.AccessTTL != 15*time.Minute || cfg.JWT.RefreshTTL != 168*time.Hour || !strings.Contains(cfg.DatabaseURL, "a%40bc") {
 		t.Fatal("invalid defaults")
 	}
-	for _, key := range []string{"JWT_SECRET", "DB_PORT", "JWT_ACCESS_TTL", "JWT_REFRESH_TTL"} {
+	if cfg.LLMTimeout != 30*time.Second {
+		t.Fatal("模型默认超时错误")
+	}
+	modelData := data + "\nLLM_API_KEY=test-only\nLLM_BASE_URL=https://model.example.com/v1\nLLM_MODEL=chat\nLLM_TIMEOUT=5s\n"
+	if err := os.WriteFile(path, []byte(modelData), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = LoadFile(path)
+	if err != nil || cfg.LLMAPIKey != "test-only" || cfg.LLMBaseURL != "https://model.example.com/v1" || cfg.LLMModel != "chat" || cfg.LLMTimeout != 5*time.Second {
+		t.Fatal("模型配置加载失败", err)
+	}
+	for _, key := range []string{"JWT_SECRET", "DB_PORT", "JWT_ACCESS_TTL", "JWT_REFRESH_TTL", "LLM_TIMEOUT"} {
 		bad := strings.Replace(data, key+"=", key+"=x\nIGNORED=", 1)
 		if err := os.WriteFile(path, []byte(bad), 0600); err != nil {
 			t.Fatal(err)

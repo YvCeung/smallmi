@@ -24,6 +24,10 @@ type Config struct {
 	DatabaseURL string
 	JWT         JWTConfig
 	Models      map[string]Model
+	LLMAPIKey   string
+	LLMBaseURL  string
+	LLMModel    string
+	LLMTimeout  time.Duration
 }
 
 type Model struct {
@@ -47,8 +51,11 @@ func modelsForSpaces(value string) (map[string]Model, error) {
 			return nil, errors.New("invalid workspace or model name in WORKSPACE_MODELS")
 		}
 		u, err := url.Parse(m.Endpoint)
-		if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 			return nil, errors.New("invalid model endpoint")
+		}
+		if !strings.HasSuffix(m.Endpoint, "/chat/completions") {
+			return nil, errors.New("WORKSPACE_MODELS endpoint 必须以 /chat/completions 结尾")
 		}
 		local := u.Hostname() == "localhost" || net.ParseIP(u.Hostname()).IsLoopback()
 		if u.Scheme != "https" && !(local && u.Scheme == "http") {
@@ -115,8 +122,19 @@ func LoadFile(path string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	timeout := 30 * time.Second
+	if value := values["LLM_TIMEOUT"]; value != "" {
+		timeout, err = time.ParseDuration(value)
+		if err != nil || timeout <= 0 {
+			return nil, errors.New("invalid LLM_TIMEOUT")
+		}
+	}
 	return &Config{
 		Models:      models,
+		LLMAPIKey:   values["LLM_API_KEY"],
+		LLMBaseURL:  values["LLM_BASE_URL"],
+		LLMModel:    values["LLM_MODEL"],
+		LLMTimeout:  timeout,
 		HTTPAddr:    strings.TrimSpace(values["HTTP_ADDR"]),
 		DatabaseURL: dbURL.String(),
 		JWT: JWTConfig{

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -40,7 +41,10 @@ func TestWorkspaceSelector(t *testing.T) {
 }
 
 func TestCrossOriginWrites(t *testing.T) {
-	h := New(nil, &config.Config{})
+	h, err := New(nil, &config.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, path := range []string{"login", "refresh", "logout"} {
 		req := httptest.NewRequest("POST", "https://example.org/api/v1/auth/"+path, strings.NewReader("{}"))
 		req.Header.Set("Origin", "https://other.example.org")
@@ -51,6 +55,12 @@ func TestCrossOriginWrites(t *testing.T) {
 			t.Errorf("%s returned %d", path, resp.Code)
 		}
 	}
+}
+
+func onlyModelName(resp *http.Response, name string) bool {
+	defer resp.Body.Close()
+	var data map[string]any
+	return json.NewDecoder(resp.Body).Decode(&data) == nil && len(data) == 1 && data["model"] == name
 }
 
 func TestPostgresFlow(t *testing.T) {
@@ -66,7 +76,11 @@ func TestPostgresFlow(t *testing.T) {
 	defer pool.Close()
 	tx := db.Begin()
 	defer tx.Rollback()
-	h := New(tx, &config.Config{JWT: config.JWTConfig{Secret: strings.Repeat("t", 32), Issuer: "test", Audience: "api", AccessTTL: time.Minute, RefreshTTL: time.Hour}})
+	cfg := &config.Config{JWT: config.JWTConfig{Secret: strings.Repeat("t", 32), Issuer: "test", Audience: "api", AccessTTL: time.Minute, RefreshTTL: time.Hour}}
+	h, err := New(tx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
 	call := func(path, body, token, space string, cookie *http.Cookie, want int) *http.Response {
 		t.Helper()
 		method := "GET"
@@ -222,6 +236,53 @@ func TestPostgresFlow(t *testing.T) {
 		call("agent/clone", action, owner, a, nil, 200)
 		call("agent/update", `{"id":"`+agent+`","name":"模型","mode":"model"}`, owner, a, nil, 200)
 		call("agent/publish", action, owner, a, nil, 409)
+
+		var calls atomic.Int32
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			attempt := calls.Add(1)
+			if r.URL.Path != "/v1/chat/completions" || r.Header.Get("Authorization") != "Bearer test-provider" ||
+				r.Header.Get("Cookie") != "" || r.Header.Get("X-Workspace-ID") != "" {
+				t.Error("模型请求头或路径异常")
+			}
+			w.Header().Set("Content-Type", "application/json")
+			if attempt > 1 {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"error":{"message":"private upstream details"}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"choices":[{"index":0,"message":{"role":"assistant","content":"模型回复"}}]}`))
+		}))
+		defer upstream.Close()
+		cfg.Models = map[string]config.Model{a: {
+			Name: "工作空间模型", Endpoint: upstream.URL + "/v1/chat/completions", APIKey: "test-provider",
+		}}
+		h, err = New(tx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !onlyModelName(call("agent/options", "", owner, a, nil, 200), "工作空间模型") {
+			t.Fatal("模型选项只能包含名称")
+		}
+		if !onlyModelName(call("agent/options", "", owner, b, nil, 200), "") {
+			t.Fatal("未配置的工作空间不应继承模型")
+		}
+		call("agent/publish", action, owner, a, nil, 200)
+		modelInput := `{"id":"` + agent + `","mode":"model","input":"hello"}`
+		call("agent/execute", modelInput, owner, b, nil, 404)
+		call("agent/execute", runBody, other, a, nil, 409)
+		reply := call("agent/execute", modelInput, other, a, nil, 200)
+		if field(reply, "output") != "模型回复" || calls.Load() != 1 {
+			t.Fatal("网关调用异常")
+		}
+		failed := call("agent/execute", modelInput, other, a, nil, 200)
+		if field(failed, "status") != "failed" || calls.Load() != 2 {
+			t.Fatal("模型鉴权失败状态异常")
+		}
+		var storedError string
+		err = tx.Table("agent_runs").Select("error").Where("workspace_id=? AND agent_id=? AND mode='model' AND status='failed'", a, agent).Scan(&storedError).Error
+		if err != nil || storedError != "模型请求失败或超时" {
+			t.Fatal("运行记录未正确保存脱敏错误", err)
+		}
 		call("agent/delete", action, owner, a, nil, 200)
 	}
 	call("workspace/transfer", target, owner, a, nil, 200)

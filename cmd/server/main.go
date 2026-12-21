@@ -49,8 +49,12 @@ func run() error {
 	}
 	defer pool.Close()
 
+	handler, err := api.New(db, cfg)
+	if err != nil {
+		return err
+	}
 	mux := http.NewServeMux()
-	mux.Handle("/api/", api.New(db, cfg))
+	mux.Handle("/api/", handler)
 	mux.Handle("/", smallmi.Web())
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)

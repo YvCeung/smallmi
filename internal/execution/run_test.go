@@ -2,14 +2,12 @@ package execution
 
 import (
 	"context"
-	"encoding/json"
-	"io"
-	"net/http"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/YvCeung/smallmi/config"
+	"github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/schema"
 )
 
 func localPlan() Plan {
@@ -48,38 +46,26 @@ func TestExecution(t *testing.T) {
 	}
 }
 
-type stubTransport func(*http.Request) (*http.Response, error)
+type testModel struct {
+	model.BaseChatModel
+	input []*schema.Message
+}
 
-func (f stubTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+func (m *testModel) Generate(ctx context.Context, input []*schema.Message, _ ...model.Option) (*schema.Message, error) {
+	m.input = input
+	return schema.AssistantMessage("done", nil), nil
+}
 
 func TestModel(t *testing.T) {
 	plan := localPlan()
 	plan.Instructions = "总结"
-	plan.Model = &config.Model{Endpoint: "https://model.invalid/chat", Name: "example", APIKey: "test-only"}
-	original := http.DefaultTransport
-	t.Cleanup(func() { http.DefaultTransport = original })
-	status := 200
-	calls := 0
-	http.DefaultTransport = stubTransport(func(r *http.Request) (*http.Response, error) {
-		calls++
-		if r.Header.Get("Authorization") != "Bearer test-only" || r.Header.Get("Cookie") != "" || r.URL.Host != "model.invalid" {
-			t.Fatal("bad model request")
-		}
-		var body struct {
-			Model    string
-			Messages []struct{ Role, Content string }
-		}
-		if json.NewDecoder(r.Body).Decode(&body) != nil || body.Model != "example" || len(body.Messages) != 2 || body.Messages[0].Role != "system" || body.Messages[1].Content != "清单 a" {
-			t.Fatal("bad input")
-		}
-		return &http.Response{StatusCode: status, Header: http.Header{"Location": []string{"https://other.invalid/"}}, Body: io.NopCloser(strings.NewReader(`{"choices":[{"message":{"content":"done"}}]}`))}, nil
-	})
-	output, err := plan.Run(context.Background(), "a\na")
+	chat := &testModel{}
+	plan.Model = chat
+	output, err := plan.Run(t.Context(), "a\na")
 	if err != nil || output != "done" {
-		t.Fatal("model request failed", err)
+		t.Fatal("模型调用失败", err)
 	}
-	status = 302
-	if _, err := plan.Run(context.Background(), "a"); err == nil || calls != 2 {
-		t.Fatal("followed a redirect")
+	if len(chat.input) != 2 || chat.input[0].Role != schema.System || chat.input[0].Content != "总结" || chat.input[1].Role != schema.User || chat.input[1].Content != "清单 a" {
+		t.Fatal("模型指令或输入不匹配")
 	}
 }

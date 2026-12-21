@@ -13,7 +13,7 @@ import (
 
 func (s *server) options(_ *gorm.DB, r *http.Request) (any, error) {
 	m := s.models[current(r).WorkspaceID]
-	return map[string]string{"model": m.Name}, nil
+	return map[string]string{"model": m.name}, nil
 }
 
 func (s *server) publish(db *gorm.DB, r *http.Request) (any, error) {
@@ -26,7 +26,7 @@ func (s *server) publish(db *gorm.DB, r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if a.Mode == "model" && s.models[p.WorkspaceID].Name == "" {
+	if a.Mode == "model" && s.models[p.WorkspaceID].gateway == nil {
 		return nil, failure{409, "当前空间未配置模型"}
 	}
 	if a.Mode == "local" && len(a.SkillIDs)+len(a.ToolIDs) == 0 && strings.TrimSpace(a.Instructions) == "" {
@@ -92,11 +92,11 @@ func (s *server) execute(db *gorm.DB, r *http.Request) (any, error) {
 	row := run{AgentID: a.ID, WorkspaceID: p.WorkspaceID, AgentName: a.Name, UserID: p.User.ID, Mode: a.Mode, Status: "running"}
 	plan := execution.Plan{Instructions: a.Instructions}
 	if a.Mode == "model" {
-		model, ok := s.models[p.WorkspaceID]
-		if !ok {
+		gateway := s.models[p.WorkspaceID].gateway
+		if gateway == nil {
 			return nil, failure{409, "当前空间未配置模型"}
 		}
-		plan.Model = &model
+		plan.Model = gateway
 	}
 	plan.Tools, err = steps(db, p.WorkspaceID, a.ID, "tool", "operation")
 	if err != nil {

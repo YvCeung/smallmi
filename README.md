@@ -59,9 +59,18 @@ go run ./cmd/server
 
 每次执行使用独立的运行 ID，按绑定顺序先执行工具，再套用 Skill，最后渲染本地输出模板或调用模型。运行授权仅在当前空间和 Agent 内有效，最长 30 秒。运行记录和审计日志只保留元数据，输入和输出不会写入这两张表。普通成员只能查看自己的运行记录，owner、admin 和平台管理员可以查看空间全部运行记录和审计日志。两个列表各返回最近 200 条。
 
-## 可选模型
+## LLM 网关
 
-默认 `WORKSPACE_MODELS={}`，本地处理不调用模型。如需调用兼容 Chat Completions 的接口，在本机 `.env` 为对应工作空间填写一条配置并重启。将示例数字字符串换成工作空间列表中的 ID，填写完整接口地址、模型名和服务端密钥。仅回环地址支持 HTTP。
+[网关](internal/runtime/llm/gateway.go) 通过 Eino 调用兼容 OpenAI Chat Completions 的模型。`llm.NewGateway(*cfg)` 读取以下配置。`Generate` 返回完整回复，`Stream` 返回由调用方关闭的流。
+
+```dotenv
+LLM_API_KEY=
+LLM_BASE_URL=https://api.deepseek.com
+LLM_MODEL=deepseek-flash
+LLM_TIMEOUT=30s
+```
+
+Agent 使用 `Generate`，按工作空间从 `WORKSPACE_MODELS` 读取各自的地址、模型名和密钥，仅共用 `LLM_TIMEOUT`。未配置的空间只能使用本地模式。把下面的 ID 换成实际工作空间 ID，填写以 `/chat/completions` 结尾的完整地址并重启服务。仅回环地址支持 HTTP。
 
 ```dotenv
 WORKSPACE_MODELS='{"334567890012345678":{"endpoint":"https://model.example.com/v1/chat/completions","name":"your-model","apiKey":""}}'
@@ -77,6 +86,14 @@ go vet ./...
 ```
 
 为独立测试库设置 `SMALLMI_TEST_DATABASE_URL` 环境变量后，运行 `go test -count=1 ./internal/database ./internal/api` 验证重复初始化、雪花 ID 冲突重试和 API 流程。测试会初始化表结构，账号和空间操作在测试结束时回滚。未设置该变量时跳过集成测试。
+
+默认模型测试只调用本地模拟服务。要运行 [DeepSeek 真实集成测试](internal/runtime/llm/deepseek_integration_test.go)，请在项目根目录的 `.env` 填写上面的四项配置，使用自己的 `LLM_API_KEY`。测试通过 `Generate` 和 `Stream` 各发送一条固定短消息，每次最多输出 32 个 token，会产生 API 费用。测试直接调用网关，无需启动数据库或 HTTP 服务。
+
+```bash
+go test -tags=integration -count=1 -v ./internal/runtime/llm -run '^TestDeepSeekGateway$'
+```
+
+缺少 `.env`、缺少密钥或指定 `-short` 时会跳过真实请求。`-count=1` 禁用测试缓存。
 
 ## Logo
 

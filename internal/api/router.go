@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"mime"
@@ -13,22 +14,41 @@ import (
 	"github.com/YvCeung/smallmi/config"
 	"github.com/YvCeung/smallmi/internal/auth"
 	"github.com/YvCeung/smallmi/internal/rbac"
+	"github.com/YvCeung/smallmi/internal/runtime/llm"
 	"github.com/YvCeung/smallmi/internal/snowflake"
 	"gorm.io/gorm"
 )
 
+type workspaceModel struct {
+	name    string
+	gateway *llm.Gateway
+}
+
 type server struct {
 	db            *gorm.DB
 	jwt           config.JWTConfig
-	models        map[string]config.Model
+	models        map[string]workspaceModel
 	hashes        chan struct{}
 	dummyPassword string
 }
 
 type endpoint func(http.ResponseWriter, *http.Request) (any, error)
 
-func New(db *gorm.DB, cfg *config.Config) http.Handler {
-	s := &server{db: db, jwt: cfg.JWT, models: cfg.Models, hashes: make(chan struct{}, 4), dummyPassword: auth.HashPassword(newToken())}
+func New(db *gorm.DB, cfg *config.Config) (http.Handler, error) {
+	models := make(map[string]workspaceModel, len(cfg.Models))
+	for workspaceID, m := range cfg.Models {
+		gateway, err := llm.NewGateway(config.Config{
+			LLMAPIKey:  m.APIKey,
+			LLMBaseURL: strings.TrimSuffix(m.Endpoint, "/chat/completions"),
+			LLMModel:   m.Name,
+			LLMTimeout: cfg.LLMTimeout,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("工作空间 %s 初始化模型网关失败: %w", workspaceID, err)
+		}
+		models[workspaceID] = workspaceModel{name: m.Name, gateway: gateway}
+	}
+	s := &server{db: db, jwt: cfg.JWT, models: models, hashes: make(chan struct{}, 4), dummyPassword: auth.HashPassword(newToken())}
 	mux := http.NewServeMux()
 	register := func(route string, fn endpoint) { mux.HandleFunc(route, fn.serve) }
 	register("POST /api/v1/auth/register", s.register)
@@ -53,7 +73,7 @@ func New(db *gorm.DB, cfg *config.Config) http.Handler {
 	scoped("POST /api/v1/workspace/member/remove", "member:remove", remove)
 	scoped("GET /api/v1/audit/list", "audit:list", audits)
 	s.registerCatalog(scoped)
-	return http.NewCrossOriginProtection().Handler(mux)
+	return http.NewCrossOriginProtection().Handler(mux), nil
 }
 
 type failure struct {

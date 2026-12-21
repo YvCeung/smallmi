@@ -7,13 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"strings"
 	"time"
 	"unicode/utf8"
 
-	"github.com/YvCeung/smallmi/config"
+	"github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/schema"
 )
 
 const MaxBytes = 64 << 10
@@ -30,7 +29,7 @@ type Plan struct {
 	Identity      Identity
 	Tools, Skills []Step
 	Instructions  string
-	Model         *config.Model
+	Model         model.BaseChatModel
 }
 
 var invalidScope = errors.New("运行授权已过期或资源不属于当前任务")
@@ -134,47 +133,24 @@ func (p Plan) Run(ctx context.Context, input string) (string, error) {
 		return "", invalidScope
 	}
 	if p.Model != nil {
-		return complete(ctx, *p.Model, p.Instructions, value)
+		messages := make([]*schema.Message, 0, 2)
+		if p.Instructions != "" {
+			messages = append(messages, schema.SystemMessage(p.Instructions))
+		}
+		messages = append(messages, schema.UserMessage(value))
+		response, err := p.Model.Generate(ctx, messages)
+		if err != nil {
+			// 运行记录不保存上游错误正文。
+			return "", errors.New("模型请求失败或超时")
+		}
+		if response == nil || response.Content == "" || len(response.Content) > MaxBytes {
+			return "", errors.New("模型未返回有效文本")
+		}
+		return response.Content, nil
 	}
 	value = render(p.Instructions, value)
 	if len(value) > MaxBytes {
 		return "", errors.New("输出超过 64 KiB")
 	}
 	return value, nil
-}
-
-func complete(ctx context.Context, m config.Model, instructions, input string) (string, error) {
-	messages := []map[string]string{}
-	if instructions != "" {
-		messages = append(messages, map[string]string{"role": "system", "content": instructions})
-	}
-	messages = append(messages, map[string]string{"role": "user", "content": input})
-	payload, err := json.Marshal(map[string]any{"model": m.Name, "messages": messages, "stream": false})
-	if err != nil {
-		return "", errors.New("模型请求无效")
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.Endpoint, bytes.NewReader(payload))
-	if err != nil {
-		return "", errors.New("模型地址无效")
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if m.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+m.APIKey)
-	}
-	client := http.Client{Timeout: Lifetime, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", errors.New("模型请求失败或超时")
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("模型接口返回 HTTP %d", resp.StatusCode)
-	}
-	var out struct {
-		Choices []struct{ Message struct{ Content string } }
-	}
-	if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out) != nil || len(out.Choices) == 0 || out.Choices[0].Message.Content == "" || len(out.Choices[0].Message.Content) > MaxBytes {
-		return "", errors.New("模型响应为空、过长或格式无效")
-	}
-	return out.Choices[0].Message.Content, nil
 }
