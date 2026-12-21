@@ -89,18 +89,6 @@ func initialize(tx *gorm.DB) error {
 	if err := tx.Exec("SELECT pg_advisory_xact_lock(812320180)").Error; err != nil {
 		return err
 	}
-	var legacy bool
-	if err := tx.Raw(`SELECT EXISTS (
-		SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema()
-		AND table_name='users' AND column_name='id' AND data_type='uuid'
-	)`).Scan(&legacy).Error; err != nil {
-		return err
-	}
-	if legacy {
-		if err := migrateUUID(tx); err != nil {
-			return fmt.Errorf("迁移 UUID: %w", err)
-		}
-	}
 	for _, step := range []struct{ name, sql string }{
 		{"schema", script.Schema},
 		{"agents", script.Agents},
@@ -110,29 +98,4 @@ func initialize(tx *gorm.DB) error {
 		}
 	}
 	return nil
-}
-
-func migrateUUID(tx *gorm.DB) error {
-	if err := tx.Exec(script.PrepareUUID).Error; err != nil {
-		return err
-	}
-	// 分批生成映射，所有引用复用同一个新 ID。
-	for {
-		var ids []string
-		err := tx.Raw(`DELETE FROM pg_temp.old_ids
-			WHERE old_id IN (SELECT old_id FROM pg_temp.old_ids LIMIT 512)
-			RETURNING old_id::text`).Scan(&ids).Error
-		if err != nil {
-			return err
-		}
-		if len(ids) == 0 {
-			break
-		}
-		for _, old := range ids {
-			if _, err := InsertMap(tx, "smallmi_legacy_ids", map[string]any{"old_id": old}); err != nil {
-				return err
-			}
-		}
-	}
-	return tx.Exec(script.MigrateUUID).Error
 }

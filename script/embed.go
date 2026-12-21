@@ -3,12 +3,6 @@ package script
 
 import _ "embed"
 
-//go:embed prepare_uuid.sql
-var PrepareUUID string
-
-//go:embed migrate_uuid.sql
-var MigrateUUID string
-
 //go:embed schema.sql
 var Schema string
 

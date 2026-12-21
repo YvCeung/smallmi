@@ -28,54 +28,7 @@ func testDB(t *testing.T) *gorm.DB {
 	return db
 }
 
-func TestMigrateUUID(t *testing.T) {
-	tx := testDB(t).Begin()
-	defer tx.Rollback()
-	legacy, err := os.ReadFile("../../script/testdata/legacy.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Exec(string(legacy)).Error; err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < 2; i++ {
-		if err := initialize(tx); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var count int
-	err = tx.Raw(`SELECT count(*) FROM users u
-		JOIN workspace_members m ON m.user_id=u.id
-		JOIN workspaces w ON w.id=m.workspace_id AND w.created_by=u.id
-		JOIN smallmi_legacy_ids l ON l.id=w.id
-		JOIN user_login_sessions s ON s.user_id=u.id
-		JOIN spent_refresh_tokens rt ON rt.session_id=s.id
-		JOIN agent_runs r ON r.workspace_id=w.id AND r.user_id=u.id
-		JOIN agents ag ON ag.workspace_id=w.id AND ag.id=r.agent_id
-		JOIN agent_skills sk ON sk.workspace_id=w.id AND sk.agent_id=ag.id
-		JOIN skills skill ON skill.id=sk.skill_id AND skill.workspace_id=w.id
-		JOIN agent_tools at ON at.workspace_id=w.id AND at.agent_id=ag.id
-		JOIN tools tool ON tool.id=at.tool_id AND tool.workspace_id=w.id
-		JOIN audit_logs a ON a.target_id=r.id AND a.workspace_id=w.id
-		WHERE u.created_at::text='2026-12-22 00:01:02' AND m.role='owner'
-		AND l.old_id='00000000-0000-4000-8000-000000000002'
-		AND pg_typeof(u.id)='bigint'::regtype`).Scan(&count).Error
-	if err != nil || count != 1 {
-		t.Fatal("迁移后的引用或时间错误", err, count)
-	}
-	id, err := InsertMap(tx, "users", map[string]any{"username": "new", "password_hash": "test"})
-	if err != nil || !snowflake.Valid(id) {
-		t.Fatal("新建账号未分配 ID", err)
-	}
-	if err := tx.Exec("DELETE FROM user_login_sessions").Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Raw("SELECT count(*) FROM spent_refresh_tokens").Scan(&count).Error; err != nil || count != 0 {
-		t.Fatal("迁移后级联删除失效", err)
-	}
-}
-
-func TestNewSchemaUsesExplicitIDs(t *testing.T) {
+func TestInitialize(t *testing.T) {
 	tx := testDB(t).Begin()
 	defer tx.Rollback()
 	if err := tx.Exec("CREATE SCHEMA fresh_test; SET LOCAL search_path TO fresh_test").Error; err != nil {
@@ -84,8 +37,18 @@ func TestNewSchemaUsesExplicitIDs(t *testing.T) {
 	if err := initialize(tx); err != nil {
 		t.Fatal(err)
 	}
+	id, err := InsertMap(tx, "users", map[string]any{"username": "test", "password_hash": "test"})
+	if err != nil || !snowflake.Valid(id) {
+		t.Fatal("新建账号未分配 ID", err)
+	}
+	if err := initialize(tx); err != nil {
+		t.Fatal(err)
+	}
 	var count int
-	err := tx.Raw(`SELECT count(*) FROM information_schema.columns
+	if err := tx.Raw("SELECT count(*) FROM users WHERE id=?", id).Scan(&count).Error; err != nil || count != 1 {
+		t.Fatal("重复初始化后用户丢失", err)
+	}
+	err = tx.Raw(`SELECT count(*) FROM information_schema.columns
 		WHERE table_schema=current_schema() AND column_name='id'
 		AND data_type='bigint' AND column_default IS NULL`).Scan(&count).Error
 	if err != nil || count != 8 {

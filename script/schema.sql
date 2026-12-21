@@ -1,19 +1,3 @@
--- 旧版已使用 bigint 时，取消业务表上的发号默认值。
-DO $defaults$
-DECLARE
-    t record;
-BEGIN
-    FOR t IN
-        SELECT table_name FROM information_schema.columns
-        WHERE table_schema=current_schema() AND column_name='id' AND column_default='smallmi_next_id()'
-          AND table_name IN ('users','user_login_sessions','workspaces','agents','skills','tools',
-                             'agent_runs','audit_logs','smallmi_legacy_ids')
-    LOOP
-        EXECUTE format('ALTER TABLE %I ALTER COLUMN id DROP DEFAULT', t.table_name);
-    END LOOP;
-END;
-$defaults$;
-
 CREATE TABLE IF NOT EXISTS users (
     id bigint PRIMARY KEY,
     username varchar(48) NOT NULL UNIQUE,
