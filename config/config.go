@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
+	"github.com/YvCeung/smallmi/internal/snowflake"
 )
 
 const defaultFile = ".env"
@@ -43,8 +43,7 @@ func modelsForSpaces(value string) (map[string]Model, error) {
 		return nil, errors.New("invalid WORKSPACE_MODELS")
 	}
 	for id, m := range models {
-		key, err := uuid.Parse(id)
-		if err != nil || key.String() != id || key == uuid.Nil || strings.TrimSpace(m.Name) == "" {
+		if !snowflake.Valid(id) || strings.TrimSpace(m.Name) == "" {
 			return nil, errors.New("invalid workspace or model name in WORKSPACE_MODELS")
 		}
 		u, err := url.Parse(m.Endpoint)

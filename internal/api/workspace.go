@@ -5,22 +5,21 @@ import (
 	"log"
 	"net/http"
 	"strings"
-	"time"
 	"unicode/utf8"
 
+	"github.com/YvCeung/smallmi/internal/database"
 	"github.com/YvCeung/smallmi/internal/rbac"
-	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
 type workspace struct {
-	ID          string    `json:"id"`
-	Name        string    `json:"name"`
-	Description string    `json:"description"`
-	CreatedBy   string    `json:"createdBy"`
-	CreatedAt   time.Time `json:"createdAt"`
-	Role        rbac.Role `json:"role" gorm:"->"`
+	ID          string       `json:"id"`
+	Name        string       `json:"name"`
+	Description string       `json:"description"`
+	CreatedBy   string       `json:"createdBy"`
+	CreatedAt   creationTime `json:"createdAt" gorm:"autoCreateTime:false;default:(-)"`
+	Role        rbac.Role    `json:"role" gorm:"->"`
 }
 
 type workspaceHandler func(*gorm.DB, *http.Request) (any, error)
@@ -103,7 +102,7 @@ func (s *server) scope(action string, fn workspaceHandler) endpoint {
 
 func (s *server) list(_ http.ResponseWriter, r *http.Request) (any, error) {
 	spaces := []workspace{}
-	err := accessible(s.db.WithContext(r.Context()), current(r).User).Order("w.created_at DESC,w.id").Scan(&spaces).Error
+	err := accessible(s.db.WithContext(r.Context()), current(r).User).Order("w.created_at DESC,w.id DESC").Scan(&spaces).Error
 	return spaces, err
 }
 
@@ -137,9 +136,9 @@ func (s *server) create(_ http.ResponseWriter, r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	ws := workspace{ID: uuid.NewString(), Name: in.Name, Description: in.Description, CreatedBy: current(r).User.ID, Role: rbac.Owner}
+	ws := workspace{Name: in.Name, Description: in.Description, CreatedBy: current(r).User.ID, Role: rbac.Owner}
 	err = s.db.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Table("workspaces").Create(&ws).Error; err != nil {
+		if err := database.InsertRow(tx, "workspaces", &ws, &ws.ID); err != nil {
 			return err
 		}
 		if err := tx.Exec("INSERT INTO workspace_members(workspace_id,user_id,role) VALUES(?,?,'owner')", ws.ID, ws.CreatedBy).Error; err != nil {

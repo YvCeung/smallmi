@@ -2,31 +2,37 @@ package database
 
 import (
 	"context"
-	_ "embed"
+	"fmt"
 	"log"
 	"time"
 
+	"github.com/YvCeung/smallmi/script"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
 
-//go:embed schema.sql
-var schema string
-
-//go:embed agents.sql
-var agents string
-
 // 服务中断后，将超过执行时限的任务和审计记录一并补齐。
 func ExpireRuns(db *gorm.DB) error {
-	return db.Exec(`
-		WITH expired AS (
+	return db.Transaction(func(tx *gorm.DB) error {
+		var expired []struct{ ID, WorkspaceID, UserID string }
+		if err := tx.Raw(`
 			UPDATE agent_runs SET status='failed', finished_at=now(), error='运行中断或超时'
-			WHERE status='running' AND created_at < now() - interval '1 minute'
-			RETURNING id, workspace_id, user_id
-		)
-		INSERT INTO audit_logs (id, workspace_id, user_id, action, target_id, status)
-		SELECT gen_random_uuid(), workspace_id, user_id, 'agent:execute', id, 'failed' FROM expired`).Error
+			WHERE status='running' AND created_at < (now() AT TIME ZONE 'Asia/Shanghai') - interval '1 minute'
+			RETURNING id, workspace_id, user_id`).Scan(&expired).Error; err != nil {
+			return err
+		}
+		for _, run := range expired {
+			_, err := InsertMap(tx, "audit_logs", map[string]any{
+				"workspace_id": run.WorkspaceID, "user_id": run.UserID,
+				"action": "agent:execute", "target_id": run.ID, "status": "failed",
+			})
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func Maintain(ctx context.Context, db *gorm.DB) {
@@ -71,18 +77,62 @@ func Open(dsn string) (*gorm.DB, error) {
 	pool.SetMaxOpenConns(20)
 	pool.SetMaxIdleConns(5)
 	pool.SetConnMaxLifetime(30 * time.Minute)
-	err = db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Exec("SELECT pg_advisory_xact_lock(812320180)").Error; err != nil {
-			return err
-		}
-		if err := tx.Exec(schema).Error; err != nil {
-			return err
-		}
-		return tx.Exec(agents).Error
-	})
+	err = db.Transaction(initialize)
 	if err != nil {
 		pool.Close()
 		return nil, err
 	}
 	return db, nil
+}
+
+func initialize(tx *gorm.DB) error {
+	if err := tx.Exec("SELECT pg_advisory_xact_lock(812320180)").Error; err != nil {
+		return err
+	}
+	var legacy bool
+	if err := tx.Raw(`SELECT EXISTS (
+		SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema()
+		AND table_name='users' AND column_name='id' AND data_type='uuid'
+	)`).Scan(&legacy).Error; err != nil {
+		return err
+	}
+	if legacy {
+		if err := migrateUUID(tx); err != nil {
+			return fmt.Errorf("迁移 UUID: %w", err)
+		}
+	}
+	for _, step := range []struct{ name, sql string }{
+		{"schema", script.Schema},
+		{"agents", script.Agents},
+	} {
+		if err := tx.Exec(step.sql).Error; err != nil {
+			return fmt.Errorf("script/%s.sql: %w", step.name, err)
+		}
+	}
+	return nil
+}
+
+func migrateUUID(tx *gorm.DB) error {
+	if err := tx.Exec(script.PrepareUUID).Error; err != nil {
+		return err
+	}
+	// 分批生成映射，所有引用复用同一个新 ID。
+	for {
+		var ids []string
+		err := tx.Raw(`DELETE FROM pg_temp.old_ids
+			WHERE old_id IN (SELECT old_id FROM pg_temp.old_ids LIMIT 512)
+			RETURNING old_id::text`).Scan(&ids).Error
+		if err != nil {
+			return err
+		}
+		if len(ids) == 0 {
+			break
+		}
+		for _, old := range ids {
+			if _, err := InsertMap(tx, "smallmi_legacy_ids", map[string]any{"old_id": old}); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Exec(script.MigrateUUID).Error
 }

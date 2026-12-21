@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/YvCeung/smallmi/internal/database"
 	"github.com/YvCeung/smallmi/internal/execution"
-	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
@@ -36,18 +36,18 @@ func (s *server) publish(db *gorm.DB, r *http.Request) (any, error) {
 }
 
 type run struct {
-	ID          string     `json:"id"`
-	AgentID     string     `json:"agentId"`
-	AgentName   string     `json:"agentName"`
-	WorkspaceID string     `json:"workspaceId"`
-	UserID      string     `json:"userId"`
-	Username    string     `json:"username" gorm:"->"`
-	Mode        string     `json:"mode"`
-	Status      string     `json:"status"`
-	Error       string     `json:"error,omitempty"`
-	CreatedAt   time.Time  `json:"createdAt"`
-	FinishedAt  *time.Time `json:"finishedAt"`
-	Output      string     `json:"output,omitempty" gorm:"-"`
+	ID          string       `json:"id"`
+	AgentID     string       `json:"agentId"`
+	AgentName   string       `json:"agentName"`
+	WorkspaceID string       `json:"workspaceId"`
+	UserID      string       `json:"userId"`
+	Username    string       `json:"username" gorm:"->"`
+	Mode        string       `json:"mode"`
+	Status      string       `json:"status"`
+	Error       string       `json:"error,omitempty"`
+	CreatedAt   creationTime `json:"createdAt" gorm:"autoCreateTime:false;default:(-)"`
+	FinishedAt  *time.Time   `json:"finishedAt"`
+	Output      string       `json:"output,omitempty" gorm:"-"`
 }
 
 type pendingRun struct {
@@ -89,8 +89,8 @@ func (s *server) execute(db *gorm.DB, r *http.Request) (any, error) {
 	if in.Mode != a.Mode {
 		return nil, failure{409, "执行方式已变化，请刷新后确认"}
 	}
-	row := run{ID: uuid.NewString(), AgentID: a.ID, WorkspaceID: p.WorkspaceID, AgentName: a.Name, UserID: p.User.ID, Mode: a.Mode, Status: "running"}
-	plan := execution.Plan{Instructions: a.Instructions, Identity: execution.Identity{WorkspaceID: p.WorkspaceID, AgentID: a.ID, RunID: row.ID, ExpiresAt: time.Now().Add(execution.Lifetime)}}
+	row := run{AgentID: a.ID, WorkspaceID: p.WorkspaceID, AgentName: a.Name, UserID: p.User.ID, Mode: a.Mode, Status: "running"}
+	plan := execution.Plan{Instructions: a.Instructions}
 	if a.Mode == "model" {
 		model, ok := s.models[p.WorkspaceID]
 		if !ok {
@@ -109,8 +109,11 @@ func (s *server) execute(db *gorm.DB, r *http.Request) (any, error) {
 	if len(plan.Skills) != len(a.SkillIDs) || len(plan.Tools) != len(a.ToolIDs) {
 		return nil, missing
 	}
-	if err := db.Table("agent_runs").Create(&row).Error; err != nil {
+	if err := database.InsertRow(db, "agent_runs", &row, &row.ID); err != nil {
 		return nil, err
+	}
+	plan.Identity = execution.Identity{
+		WorkspaceID: p.WorkspaceID, AgentID: a.ID, RunID: row.ID, ExpiresAt: time.Now().Add(execution.Lifetime),
 	}
 	p.event.TargetID = row.ID
 	return &pendingRun{row: row, input: in.Input, plan: plan}, nil
@@ -154,6 +157,6 @@ func runs(db *gorm.DB, r *http.Request) (any, error) {
 	if !p.User.IsPlatformAdmin && !p.Role.Allows("audit:list") {
 		query = query.Where("r.user_id=?", p.User.ID)
 	}
-	err := query.Order("r.created_at DESC").Limit(200).Scan(&rows).Error
+	err := query.Order("r.created_at DESC,r.id DESC").Limit(200).Scan(&rows).Error
 	return rows, err
 }

@@ -4,18 +4,17 @@ import (
 	"errors"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/YvCeung/smallmi/internal/rbac"
-	"github.com/google/uuid"
+	"github.com/YvCeung/smallmi/internal/snowflake"
 	"gorm.io/gorm"
 )
 
 type member struct {
-	UserID    string    `json:"userId"`
-	Username  string    `json:"username"`
-	Role      rbac.Role `json:"role"`
-	CreatedAt time.Time `json:"createdAt"`
+	UserID    string       `json:"userId"`
+	Username  string       `json:"username"`
+	Role      rbac.Role    `json:"role"`
+	CreatedAt creationTime `json:"createdAt" gorm:"autoCreateTime:false;default:(-)"`
 }
 
 func members(db *gorm.DB, r *http.Request) (any, error) {
@@ -62,7 +61,7 @@ func invite(db *gorm.DB, r *http.Request) (any, error) {
 }
 
 func memberRole(db *gorm.DB, p principal, userID string) (rbac.Role, error) {
-	if len(userID) != 36 || uuid.Validate(userID) != nil {
+	if !snowflake.Valid(userID) {
 		return "", invalid
 	}
 	var row member

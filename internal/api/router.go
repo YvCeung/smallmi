@@ -13,7 +13,7 @@ import (
 	"github.com/YvCeung/smallmi/config"
 	"github.com/YvCeung/smallmi/internal/auth"
 	"github.com/YvCeung/smallmi/internal/rbac"
-	"github.com/google/uuid"
+	"github.com/YvCeung/smallmi/internal/snowflake"
 	"gorm.io/gorm"
 )
 
@@ -28,7 +28,7 @@ type server struct {
 type endpoint func(http.ResponseWriter, *http.Request) (any, error)
 
 func New(db *gorm.DB, cfg *config.Config) http.Handler {
-	s := &server{db: db, jwt: cfg.JWT, models: cfg.Models, hashes: make(chan struct{}, 4), dummyPassword: auth.HashPassword(uuid.NewString())}
+	s := &server{db: db, jwt: cfg.JWT, models: cfg.Models, hashes: make(chan struct{}, 4), dummyPassword: auth.HashPassword(newToken())}
 	mux := http.NewServeMux()
 	register := func(route string, fn endpoint) { mux.HandleFunc(route, fn.serve) }
 	register("POST /api/v1/auth/register", s.register)
@@ -179,9 +179,8 @@ func workspaceID(r *http.Request) (string, error) {
 	if id == "" && len(q) > 0 {
 		id = q[0]
 	}
-	parsed, err := uuid.Parse(id)
-	if err != nil || parsed == uuid.Nil || len(id) != 36 {
+	if !snowflake.Valid(id) {
 		return "", failure{400, "缺少或无效的工作空间 ID"}
 	}
-	return parsed.String(), nil
+	return id, nil
 }

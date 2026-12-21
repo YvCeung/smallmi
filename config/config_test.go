@@ -65,7 +65,7 @@ func TestLoadFileRejectsInvalidEntry(t *testing.T) {
 }
 
 func TestWorkspaceModels(t *testing.T) {
-	const workspace = "5ca4aabd-6e67-4ec2-b443-118624419b17"
+	const workspace = "334567890012345678"
 	sample := `{"` + workspace + `":{"name":"test","endpoint":"https://inference.example.org/v1/chat/completions","apiKey":"test-only"}}`
 	models, err := modelsForSpaces(sample)
 	if err != nil || models[workspace].Name != "test" {

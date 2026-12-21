@@ -13,7 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/YvCeung/smallmi/internal/auth"
-	"github.com/google/uuid"
+	"github.com/YvCeung/smallmi/internal/database"
 	"gorm.io/gorm"
 )
 
@@ -42,8 +42,9 @@ func (s *server) credentials(r *http.Request, register bool) (string, error) {
 	}
 	db := s.db.WithContext(r.Context())
 	if register {
-		id := uuid.NewString()
-		err := db.Exec("INSERT INTO users (id,username,password_hash) VALUES (?,?,?)", id, name, auth.HashPassword(input.Password)).Error
+		id, err := database.InsertMap(db, "users", map[string]any{
+			"username": name, "password_hash": auth.HashPassword(input.Password),
+		})
 		if errors.Is(err, gorm.ErrDuplicatedKey) {
 			return "", failure{409, "用户名已被注册"}
 		}
@@ -76,11 +77,12 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) (any, error) {
 		return nil, err
 	}
 	now := time.Now()
-	sessionID := uuid.NewString()
 	refresh := newToken()
 	expires := now.Add(s.jwt.RefreshTTL)
 	db := s.db.WithContext(r.Context())
-	err = db.Exec("INSERT INTO user_login_sessions(id,user_id,refresh_hash,expires_at) VALUES(?,?,?,?)", sessionID, id, digest(refresh), expires).Error
+	sessionID, err := database.InsertMap(db, "user_login_sessions", map[string]any{
+		"user_id": id, "refresh_hash": digest(refresh), "expires_at": expires,
+	})
 	if err != nil {
 		return nil, err
 	}

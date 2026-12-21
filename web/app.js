@@ -16,7 +16,11 @@ const owner = ws => user.isPlatformAdmin || ws.role === 'owner'
 const roleName = { owner: '所有者', admin: '管理员', editor: '编辑者', member: '成员', viewer: '访客' }
 const key = () => 'smallmi.workspace.' + user.id
 const escape = s => String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
-const date = value => new Date(value).toLocaleString('zh-CN', { hour12: false })
+const clock = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
+})
+const date = value => /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value) ? value : clock.format(new Date(value))
 const icon = name => '<svg aria-hidden="true"><use href="#' + name + '"/></svg>'
 const panels = studio({ $, escape, action, date, promptForm, confirmChange,
   space: () => active, canEdit: () => canManage(active) || active?.role === 'editor',

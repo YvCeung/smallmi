@@ -1,6 +1,7 @@
 package api
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,16 +12,18 @@ import (
 
 	"github.com/YvCeung/smallmi/config"
 	"github.com/YvCeung/smallmi/internal/database"
-	"github.com/google/uuid"
+	"github.com/YvCeung/smallmi/internal/snowflake"
 )
 
 func TestWorkspaceSelector(t *testing.T) {
-	id := uuid.NewString()
+	id := "334567890012345678"
 	for _, tt := range []struct {
 		header, query string
 		ok            bool
 	}{
-		{"", "", false}, {"invalid", "", false}, {id, "", true}, {"", id, true}, {id, id, true}, {id, uuid.NewString(), false},
+		{"", "", false}, {"invalid", "", false}, {id, "", true}, {"", id, true}, {id, id, true}, {id, "334567890012345679", false},
+		{"0", "", false}, {"-1", "", false}, {"0123", "", false}, {"9223372036854775808", "", false},
+		{"5ca4aabd-6e67-4ec2-b443-118624419b17", "", false},
 	} {
 		r := httptest.NewRequest("GET", "/", nil)
 		if tt.header != "" {
@@ -98,6 +101,9 @@ func TestPostgresFlow(t *testing.T) {
 		if !ok || value == "" {
 			t.Fatalf("missing %s", key)
 		}
+		if key == "id" && !snowflake.Valid(value) {
+			t.Fatalf("invalid id %q", value)
+		}
 		return value
 	}
 	createAccount := func(name string) (string, string, string, *http.Cookie) {
@@ -111,13 +117,28 @@ func TestPostgresFlow(t *testing.T) {
 		}
 		return id, body, field(resp, "accessToken"), c
 	}
-	name := uuid.NewString()
-	_, body, owner, first := createAccount(uuid.NewString())
+	name := rand.Text()
+	_, body, owner, first := createAccount(rand.Text())
 	uid, _, other, _ := createAccount(name)
+	if err := tx.SavePoint("duplicate_user").Error; err != nil {
+		t.Fatal(err)
+	}
+	call("auth/register", body, "", "", nil, 409)
+	if err := tx.RollbackTo("duplicate_user").Error; err != nil {
+		t.Fatal(err)
+	}
 	call("auth/login", strings.Replace(body, "test password", "bad password", 1), "", "", nil, 401)
 	call("workspace/list", "", "", "", nil, 401)
 	a := field(call("workspace/create", `{"name":"A"}`, owner, "", nil, 200), "id")
 	b := field(call("workspace/create", `{"name":"B"}`, owner, "", nil, 200), "id")
+	created := field(call("workspace/detail", "", owner, a, nil, 200), "createdAt")
+	var stored string
+	if err := tx.Raw("SELECT created_at::text FROM workspaces WHERE id=?", a).Scan(&stored).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := time.Parse(time.DateTime, created); err != nil || len(created) != len(time.DateTime) || stored != created {
+		t.Fatalf("创建时间格式不一致 %q %q", stored, created)
+	}
 	call("workspace/detail", "", owner, "", nil, 400)
 	call("workspace/detail", "", other, a, nil, 403)
 	call("workspace/member/invite", `{"username":"`+name+`","role":"admin"}`, owner, a, nil, 200)
@@ -137,6 +158,7 @@ func TestPostgresFlow(t *testing.T) {
 	{
 		asset := func(path, body string) string { return field(call(path, body, owner, a, nil, 200), "id") }
 		tool := asset("tool/create", `{"name":"大写","operation":"uppercase"}`)
+		call("tool/create", `{"name":"大写","operation":"trim"}`, owner, a, nil, 409)
 		skill := asset("skill/create", `{"name":"前缀","content":"结果 {{input}}"}`)
 		call("skill/detail?id="+skill, "", owner, b, nil, 404)
 		call("agent/create", `{"name":"跨空间","toolIds":["`+tool+`"]}`, owner, b, nil, 404)
@@ -174,8 +196,11 @@ func TestPostgresFlow(t *testing.T) {
 		if err := json.NewDecoder(call("run/list", "", other, a, nil, 200).Body).Decode(&history); err != nil || len(history) != 1 || history[0].Output != "" {
 			t.Fatal("wrong history")
 		}
-		stale := run{ID: uuid.NewString(), AgentID: agent, AgentName: "超时任务", UserID: uid, WorkspaceID: a, Mode: "local", Status: "running", CreatedAt: time.Now().Add(-2 * time.Minute)}
-		if err := tx.Table("agent_runs").Create(&stale).Error; err != nil {
+		stale := run{AgentID: agent, AgentName: "超时任务", UserID: uid, WorkspaceID: a, Mode: "local", Status: "running"}
+		if err := database.InsertRow(tx, "agent_runs", &stale, &stale.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Exec("UPDATE agent_runs SET created_at=created_at-interval '2 minutes' WHERE id=?", stale.ID).Error; err != nil {
 			t.Fatal(err)
 		}
 		if err := database.ExpireRuns(tx); err != nil {
@@ -190,7 +215,7 @@ func TestPostgresFlow(t *testing.T) {
 		call("skill/delete", `{"id":"`+skill+`"}`, owner, a, nil, 409)
 		call("skill/update", `{"id":"`+skill+`","name":"前缀","content":"新内容"}`, owner, a, nil, 200)
 		call("agent/execute", runBody, other, a, nil, 409)
-		call("agent/update", `{"id":"`+agent+`","name":"改名","skillIds":["`+uuid.NewString()+`"]}`, owner, a, nil, 404)
+		call("agent/update", `{"id":"`+agent+`","name":"改名","skillIds":["9223372036854775807"]}`, owner, a, nil, 404)
 		if field(call("agent/detail?id="+agent, "", owner, a, nil, 200), "name") != "格式化" {
 			t.Fatal("failed update was committed")
 		}

@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/YvCeung/smallmi/config"
-	"github.com/google/uuid"
 )
 
 func TestCredentials(t *testing.T) {
@@ -15,7 +14,7 @@ func TestCredentials(t *testing.T) {
 		t.Fatal("password verification failed")
 	}
 	cfg := config.JWTConfig{Secret: strings.Repeat("k", 32), Issuer: "smallmi", Audience: "api", AccessTTL: time.Minute}
-	uid, sid := uuid.NewString(), uuid.NewString()
+	uid, sid := "334567890012345678", "334567890012345679"
 	raw, err := Sign(cfg, uid, sid, time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -23,6 +22,15 @@ func TestCredentials(t *testing.T) {
 	c, err := Parse(cfg, raw)
 	if err != nil || c.Subject != uid || c.LoginSessionID != sid {
 		t.Fatal("invalid claims", err)
+	}
+	for _, ids := range [][2]string{{"0", sid}, {uid, "-1"}, {uid, "invalid"}, {"9223372036854775808", sid}} {
+		raw, err := Sign(cfg, ids[0], ids[1], time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Parse(cfg, raw); err == nil {
+			t.Error("接受了无效的用户或登录会话 ID")
+		}
 	}
 	for _, field := range []string{"Issuer", "Audience", "Secret", "Expired"} {
 		changed, now := cfg, time.Now()

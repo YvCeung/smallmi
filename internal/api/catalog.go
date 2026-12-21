@@ -6,26 +6,27 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/YvCeung/smallmi/internal/database"
 	"github.com/YvCeung/smallmi/internal/execution"
-	"github.com/google/uuid"
+	"github.com/YvCeung/smallmi/internal/snowflake"
 	"gorm.io/gorm"
 )
 
 type asset struct {
-	ID           string    `json:"id"`
-	WorkspaceID  string    `json:"workspaceId"`
-	Name         string    `json:"name"`
-	Description  string    `json:"description"`
-	Content      string    `json:"content,omitempty"`
-	Operation    string    `json:"operation,omitempty"`
-	Instructions string    `json:"instructions,omitempty"`
-	Mode         string    `json:"mode,omitempty"`
-	Published    bool      `json:"published"`
-	CreatedBy    string    `json:"createdBy"`
-	CreatedAt    time.Time `json:"createdAt"`
-	UpdatedAt    time.Time `json:"updatedAt"`
-	SkillIDs     []string  `json:"skillIds,omitempty" gorm:"-"`
-	ToolIDs      []string  `json:"toolIds,omitempty" gorm:"-"`
+	ID           string       `json:"id"`
+	WorkspaceID  string       `json:"workspaceId"`
+	Name         string       `json:"name"`
+	Description  string       `json:"description"`
+	Content      string       `json:"content,omitempty"`
+	Operation    string       `json:"operation,omitempty"`
+	Instructions string       `json:"instructions,omitempty"`
+	Mode         string       `json:"mode,omitempty"`
+	Published    bool         `json:"published"`
+	CreatedBy    string       `json:"createdBy"`
+	CreatedAt    creationTime `json:"createdAt" gorm:"autoCreateTime:false;default:(-)"`
+	UpdatedAt    time.Time    `json:"updatedAt"`
+	SkillIDs     []string     `json:"skillIds,omitempty" gorm:"-"`
+	ToolIDs      []string     `json:"toolIds,omitempty" gorm:"-"`
 }
 
 type assetInput struct {
@@ -62,11 +63,6 @@ func (s *server) registerCatalog(route func(string, string, workspaceHandler)) {
 	route("GET /api/v1/run/list", "run:list", runs)
 }
 
-func validID(id string) bool {
-	v, err := uuid.Parse(id)
-	return err == nil && v != uuid.Nil && v.String() == id
-}
-
 func (c catalog) rows(db *gorm.DB, p principal) *gorm.DB {
 	return db.Table(c.kind+"s").Where("workspace_id=?", p.WorkspaceID)
 }
@@ -79,7 +75,7 @@ func (c catalog) list(db *gorm.DB, r *http.Request) (any, error) {
 
 func (c catalog) get(db *gorm.DB, p principal, id string) (asset, error) {
 	var obj asset
-	if !validID(id) {
+	if !snowflake.Valid(id) {
 		return obj, invalid
 	}
 	p.event.TargetID = id
@@ -161,15 +157,15 @@ func (c catalog) write(db *gorm.DB, p principal, in assetInput) (asset, error) {
 		changes["published"] = false
 	}
 	if in.ID == "" {
-		in.ID = uuid.NewString()
-		changes["id"] = in.ID
 		changes["workspace_id"] = p.WorkspaceID
 		changes["created_by"] = p.User.ID
-		if err := db.Table(c.kind + "s").Create(&changes).Error; err != nil {
+		id, err := database.InsertMap(db, c.kind+"s", changes)
+		if err != nil {
 			return asset{}, err
 		}
+		in.ID = id
 	} else {
-		if !validID(in.ID) {
+		if !snowflake.Valid(in.ID) {
 			return asset{}, invalid
 		}
 		p.event.TargetID = in.ID
@@ -211,7 +207,7 @@ func bind(db *gorm.DB, p principal, agentID, kind string, ids []string) error {
 	links := make([]map[string]any, 0, len(ids))
 	seen := map[string]bool{}
 	for i, id := range ids {
-		if !validID(id) || seen[id] {
+		if !snowflake.Valid(id) || seen[id] {
 			return invalid
 		}
 		seen[id] = true
@@ -237,7 +233,7 @@ type target struct {
 
 func (c catalog) delete(db *gorm.DB, r *http.Request) (any, error) {
 	var in target
-	if decode(r, &in) != nil || !validID(in.ID) {
+	if decode(r, &in) != nil || !snowflake.Valid(in.ID) {
 		return nil, invalid
 	}
 	p := current(r)

@@ -5,7 +5,6 @@ go 1.26.0
 require (
 	github.com/common-nighthawk/go-figure v0.0.0-20210622060536-734e95fb86be
 	github.com/golang-jwt/jwt/v5 v5.4.0
-	github.com/google/uuid v1.6.0
 	golang.org/x/crypto v0.62.0
 	gorm.io/driver/postgres v1.6.0
 	gorm.io/gorm v1.31.2

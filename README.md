@@ -17,7 +17,7 @@ chmod 600 .env
 
 模板默认连接 `127.0.0.1:5432` 上的 `dev_db`，用户名为 `postgres`。使用已有容器时，在 `.env` 中填写实际的 `DB_PASSWORD`，密码中的 `@` 直接保留。已有 `JWT_SECRET` 可继续使用，首次配置时用 `openssl rand -hex 32` 生成。直接运行 `go run ./cmd/server` 即可，避免另起容器占用同一端口。
 
-如果尚无 PostgreSQL 实例，可以用 Compose 新建独立的本地数据库。先为 `DB_PASSWORD` 单独生成随机值，再运行以下命令。服务启动时按 [schema.sql](internal/database/schema.sql) 和 [agents.sql](internal/database/agents.sql) 创建所需的表和索引。
+如果尚无 PostgreSQL 实例，可以用 Compose 新建独立的本地数据库。先为 `DB_PASSWORD` 单独生成随机值，再运行以下命令。服务启动时在一个事务中执行 [script](script/) 目录内嵌的初始化脚本，按需迁移并创建表和索引。
 
 ```bash
 docker compose up -d --wait postgres
@@ -27,6 +27,22 @@ go run ./cmd/server
 打开 [本地控制台](http://localhost:8080/)，端口以 `HTTP_ADDR` 为准。注册后自动登录，点击「新建」创建工作空间，再从「空间成员」添加已注册的用户。首次注册不会自动成为平台管理员。
 
 健康检查地址为 `/healthz`。服务收到 `SIGINT` 或 `SIGTERM` 时最多等待 5 秒。修改 `web/` 静态文件后需要重新运行 Go 服务。
+
+## 数据库脚本与升级
+
+建表及迁移脚本统一放在 [script/](script/)。首次升级 UUID 版本时，服务先[收集旧 ID](script/prepare_uuid.sql)，用 Go 生成对应的雪花 ID，再[迁移引用和外键](script/migrate_uuid.sql)。之后依次初始化[账号与空间](script/schema.sql)、[Agent 与审计](script/agents.sql)。只有显式注册的脚本会自动执行。修改 SQL 后重新构建 Go 服务。
+
+- 单列业务 ID 和引用字段使用 `bigint`。[Go 雪花生成器](internal/snowflake/id.go) 在进程启动时随机选择 10 位节点号，使用 41 位毫秒时间和 12 位序号生成 ID。多进程可能选到相同节点号。遇到主键冲突时，[写入逻辑](internal/database/insert.go) 会重新生成 ID，最多重试 3 次。用户名或资源名称重复会直接报错。
+- 新增记录需要显式传入 ID。成员和绑定表保留复合主键，已轮换的刷新令牌仍以摘要为主键。
+- 前端、JSON、JWT 和 `X-Workspace-ID` 使用十进制字符串，例如 `"334567890012345678"`。JavaScript 中请保持字符串类型。
+- `created_at` 使用 `timestamp(0)` 保存上海时间，接口中的 `createdAt` 和页面显示为 `2026-12-22 09:05:03`。登录过期和撤销时间仍为 `timestamptz`。
+- 从 UUID 版本升级前，先备份数据库并停掉旧实例。新版首次启动会锁定旧表、转换 ID 和创建时间、恢复外键，失败时事务回滚。旧版访问令牌会失效，浏览器可用有效的刷新 Cookie 换取新令牌。升级后请检查所选空间。
+- 如果 `WORKSPACE_MODELS` 已配置旧 UUID，先在本地保留配置副本，临时设为 `{}`。迁移后可通过下方查询对照新旧空间 ID，更新配置及外部引用并重启。新建库无需此步骤。
+
+```sql
+SELECT w.name, m.old_id, w.id
+FROM workspaces w JOIN smallmi_legacy_ids m ON m.id = w.id;
+```
 
 ## 认证和工作空间
 
@@ -52,10 +68,10 @@ go run ./cmd/server
 
 ## 可选模型
 
-默认 `WORKSPACE_MODELS={}`，本地处理不调用模型。如需调用兼容 Chat Completions 的接口，在本机 `.env` 为对应工作空间填写一条配置并重启。将示例 UUID 换成工作空间列表中的 ID，填写完整接口地址、模型名和服务端密钥。仅回环地址支持 HTTP。
+默认 `WORKSPACE_MODELS={}`，本地处理不调用模型。如需调用兼容 Chat Completions 的接口，在本机 `.env` 为对应工作空间填写一条配置并重启。将示例数字字符串换成工作空间列表中的 ID，填写完整接口地址、模型名和服务端密钥。仅回环地址支持 HTTP。
 
 ```dotenv
-WORKSPACE_MODELS='{"22222222-2222-4222-8222-222222222222":{"endpoint":"https://model.example.com/v1/chat/completions","name":"your-model","apiKey":""}}'
+WORKSPACE_MODELS='{"334567890012345678":{"endpoint":"https://model.example.com/v1/chat/completions","name":"your-model","apiKey":""}}'
 ```
 
 模型模式会将 Agent 指令和处理后的输入发送给配置的服务。控制台只读取模型名称。调用 `POST /api/v1/agent/execute` 时传入 `id`、`input` 和 `mode`。本地模式为 `local`，模型模式须明确传入 `model`。如果执行方式已变更，接口返回 409，请先重新获取详情。
@@ -67,7 +83,7 @@ go test ./...
 go vet ./...
 ```
 
-为独立测试库设置 `SMALLMI_TEST_DATABASE_URL` 环境变量后，运行 `go test -count=1 ./internal/api` 进行 PostgreSQL 集成测试。测试会初始化表结构，账号和空间操作在测试结束时回滚。未设置该变量时跳过集成测试。
+为独立测试库设置 `SMALLMI_TEST_DATABASE_URL` 环境变量后，运行 `go test -count=1 ./internal/database ./internal/api` 验证旧版迁移、雪花 ID 和 PostgreSQL 集成流程。测试会初始化表结构，账号和空间操作在测试结束时回滚。未设置该变量时跳过集成测试。
 
 ## Logo
 

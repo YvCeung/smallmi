@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/YvCeung/smallmi/config"
+	"github.com/YvCeung/smallmi/internal/snowflake"
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/google/uuid"
 	"golang.org/x/crypto/argon2"
 )
 
@@ -59,7 +59,7 @@ func Parse(cfg config.JWTConfig, raw string) (Claims, error) {
 	if err != nil {
 		return Claims{}, err
 	}
-	if c.IssuedAt == nil || uuid.Validate(c.Subject) != nil || uuid.Validate(c.LoginSessionID) != nil {
+	if c.IssuedAt == nil || !snowflake.Valid(c.Subject) || !snowflake.Valid(c.LoginSessionID) {
 		return Claims{}, errors.New("invalid login claims")
 	}
 	return c, nil
